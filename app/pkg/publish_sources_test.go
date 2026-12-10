@@ -377,6 +377,49 @@ func TestPublish_ContentDigestIsStableAcrossAFreshClone(t *testing.T) {
 	}
 }
 
+func TestPublish_BadTagFlagsFailBeforeAnythingHappens(t *testing.T) {
+	source := t.TempDir()
+	writeFiles(t, source, map[string]string{"a.yml": "a"})
+	registry := rt.New(t)
+	appCtx, log := newAppContext(t, `
+packages:
+  - id: files
+    type: FS
+    url: `+source+`
+publications:
+  - id: pub
+    from: files
+    to: oci://`+registry.Host+`/x/pub
+    tag: "1.0"
+`)
+
+	for name, opts := range map[string]PublishOptions{
+		"empty --also-tag":   {AlsoTags: []string{"latest", "  "}},
+		"invalid --also-tag": {AlsoTags: []string{"release candidate"}},
+		"invalid --tag":      {Tag: ".hidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Publish(appCtx, opts)
+			if err == nil {
+				t.Fatal("expected the tag to be refused")
+			}
+			if strings.Contains(log.String(), `"message":"processing remote"`) {
+				t.Error("the source was pulled before the tag was checked")
+			}
+			if registry.ManifestUploads()+registry.BlobUploads() != 0 {
+				t.Error("something was pushed before the tag was checked")
+			}
+		})
+	}
+
+	if err := Publish(appCtx, PublishOptions{AlsoTags: []string{" latest "}}); err != nil {
+		t.Fatalf("a tag with surrounding spaces should be trimmed: %v", err)
+	}
+	if _, ok := registry.Resolve("x/pub", "latest"); !ok {
+		t.Error("the trimmed --also-tag should tag the image")
+	}
+}
+
 func TestPublish_SinceRequiresSkipUnchanged(t *testing.T) {
 	appCtx, _ := newAppContext(t, `
 packages:

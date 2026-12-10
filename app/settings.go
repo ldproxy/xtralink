@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -616,10 +617,13 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 	if p.To == "" {
 		return errors.New("to is required")
 	}
+	if err := CheckImageTag(p.Tag); err != nil {
+		return fmt.Errorf("tag: %w", err)
+	}
 	for j := range p.AlsoTag {
 		p.AlsoTag[j] = strings.TrimSpace(p.AlsoTag[j])
-		if p.AlsoTag[j] == "" {
-			return fmt.Errorf("alsoTag[%d] is empty", j)
+		if err := CheckImageTag(p.AlsoTag[j]); err != nil {
+			return fmt.Errorf("alsoTag[%d]: %w", j, err)
 		}
 	}
 
@@ -701,6 +705,20 @@ func cleanSubdir(dir string) (string, error) {
 		return "", nil
 	}
 	return cleaned, nil
+}
+
+var imageTagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
+// CheckImageTag refuses what the OCI distribution spec does not allow as a
+// tag, before a registry refuses it halfway through a publish.
+func CheckImageTag(tag string) error {
+	if tag == "" {
+		return errors.New("tag is empty")
+	}
+	if !imageTagPattern.MatchString(tag) {
+		return fmt.Errorf("%q is not a valid image tag (letters, digits, '_', '.' and '-', not starting with '.' or '-', at most 128)", tag)
+	}
+	return nil
 }
 
 // CheckGitTaggable refuses tags that move: a git tag is set once and never

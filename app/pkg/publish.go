@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/drivers"
@@ -36,6 +37,9 @@ func Publish(appCtx *app.AppContext, opts PublishOptions) error {
 	if opts.Since != "" && !opts.SkipUnchanged {
 		return errors.New("--since only applies with --skip-unchanged")
 	}
+	if err := normalizeTags(&opts); err != nil {
+		return err
+	}
 	publications, err := selectPublications(appCtx.Settings, opts.Id)
 	if err != nil {
 		return err
@@ -63,6 +67,30 @@ func Publish(appCtx *app.AppContext, opts PublishOptions) error {
 			return fmt.Errorf("publication %q: %w", p.Id, err)
 		}
 	}
+	return nil
+}
+
+// normalizeTags trims and checks the tags given on the command line, so
+// that a bad one fails before anything is pulled or pushed.
+func normalizeTags(opts *PublishOptions) error {
+	opts.Tag = strings.TrimSpace(opts.Tag)
+	if opts.Tag != "" {
+		if err := app.CheckImageTag(opts.Tag); err != nil {
+			return fmt.Errorf("--tag: %w", err)
+		}
+	}
+	opts.Since = strings.TrimSpace(opts.Since)
+	if opts.AlsoTags == nil {
+		return nil
+	}
+	alsoTags := make([]string, len(opts.AlsoTags))
+	for i, tag := range opts.AlsoTags {
+		alsoTags[i] = strings.TrimSpace(tag)
+		if err := app.CheckImageTag(alsoTags[i]); err != nil {
+			return fmt.Errorf("--also-tag: %w", err)
+		}
+	}
+	opts.AlsoTags = alsoTags
 	return nil
 }
 

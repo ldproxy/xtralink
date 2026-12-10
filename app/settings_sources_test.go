@@ -150,7 +150,21 @@ publications:
     from: base
     to: oci://ghcr.io/x/a
     alsoTag: [latest, ""]
-`, "alsoTag[1] is empty"},
+`, "alsoTag[1]: tag is empty"},
+		"invalid alsoTag": {sourcePackages + `
+publications:
+  - id: a
+    from: base
+    to: oci://ghcr.io/x/a
+    alsoTag: ["release candidate"]
+`, "not a valid image tag"},
+		"invalid tag": {sourcePackages + `
+publications:
+  - id: a
+    from: base
+    to: oci://ghcr.io/x/a
+    tag: -next
+`, "tag: \"-next\" is not a valid image tag"},
 		"unknown key in a source": {sourcePackages + `
 publications:
   - id: a
