@@ -1,13 +1,16 @@
 package drivers
 
 type Remote struct {
-	Type              string
-	ID                string
-	URL               string
-	Tag               string
-	User              string
-	Password          string
-	Path              string
+	Type     string
+	ID       string
+	URL      string
+	Tag      string
+	User     string
+	Password string
+	Path     string
+	// Format is how an OCI package is pulled (s. OCIFormats); empty means
+	// OCIFormatXtrapkg.
+	Format            string
 	ResolvedLocalPath string
 	// ManifestPath is where the content of the local mirror is recorded
 	// after each pull and push (s. Manifest). With it, SyncBack carries only
@@ -19,9 +22,10 @@ type Remote struct {
 }
 
 type PushRequest struct {
-	Source    Remote
-	Target    Remote
-	TargetTag string
-	// Filter restricts which files of Source go into the artifact.
-	Filter Filter
+	// Content is what is published (s. BuildLayer).
+	Content *Layer
+	Target  Remote
+	Tag     string
+	// AlsoTags are more tags for what is published, besides Tag.
+	AlsoTags []string
 }

@@ -68,6 +68,7 @@ func RemoteFor(p app.Package) drivers.Remote {
 		User:              p.User,
 		Password:          p.Password,
 		Path:              p.Path,
+		Format:            p.Format,
 		ResolvedLocalPath: p.ResolvedLocalPath,
 		ManifestPath:      p.ResolvedManifestPath,
 		Filter:            p.Filter(),

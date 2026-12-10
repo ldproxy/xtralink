@@ -15,10 +15,14 @@ type SyncDriver interface {
 
 // PushDriver pushes prepared content to a remote target, building a new,
 // self-contained artifact (e.g. an OCI image) - the target isn't modified
-// in place, a new version of it is created. It returns the digest of what
-// it published.
+// in place, a new version of it is created.
 type PushDriver interface {
+	// Push returns the digest of what it published.
 	Push(push PushRequest) (digest.Digest, error)
+	// PublishedContentDigest returns the content digest (s.
+	// Layer.ContentDigest) of what target holds under tag, or "" when it
+	// holds nothing there or nothing that records one.
+	PublishedContentDigest(target Remote, tag string) (digest.Digest, error)
 }
 
 // SyncBackDriver carries a local change (including deletions) back to the

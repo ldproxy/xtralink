@@ -103,4 +103,15 @@ func TestPublishCmd_Arguments(t *testing.T) {
 	if _, err := parser.Parse([]string{"publish"}); err != nil {
 		t.Errorf("publish without an id should parse: %v", err)
 	}
+	if cli.Publish.AlsoTag != nil {
+		t.Errorf("without --also-tag the configured list must stay in force, got %q", cli.Publish.AlsoTag)
+	}
+
+	release := []string{"publish", "--tag", "v1.3.0", "--also-tag", "latest", "--also-tag", "stable", "--skip-unchanged", "--since", "latest"}
+	if _, err := parser.Parse(release); err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if strings.Join(cli.Publish.AlsoTag, ",") != "latest,stable" || !cli.Publish.SkipUnchanged || cli.Publish.Since != "latest" {
+		t.Errorf("parsed %+v", cli.Publish)
+	}
 }

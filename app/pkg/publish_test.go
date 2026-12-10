@@ -115,7 +115,7 @@ publications:
     tag: 1.0.0
 `)
 
-	if err := Publish(appCtx, "bplan", "", false); err != nil {
+	if err := Publish(appCtx, PublishOptions{Id: "bplan"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	configs, _ := appCtx.Settings.GetPackage("configs")
@@ -149,7 +149,7 @@ publications:
     tag: "1.0"
 `)
 
-	if err := Publish(appCtx, "", "2.0", false); err != nil {
+	if err := Publish(appCtx, PublishOptions{Tag: "2.0"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if err := Pull(appCtx, "pulled"); err != nil {
@@ -179,7 +179,7 @@ publications:
 `
 
 	appCtx, log := newAppContext(t, config)
-	if err := Publish(appCtx, "", "", false); err != nil {
+	if err := Publish(appCtx, PublishOptions{}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if pulls := strings.Count(log.String(), `"message":"processing remote"`); pulls != 1 {
@@ -190,7 +190,7 @@ publications:
 	}
 
 	log.Reset()
-	if err := Publish(appCtx, "", "", true); err != nil {
+	if err := Publish(appCtx, PublishOptions{NoSync: true}); err != nil {
 		t.Fatalf("Publish --no-sync: %v", err)
 	}
 	if strings.Contains(log.String(), `"message":"processing remote"`) {
@@ -209,7 +209,7 @@ publications:
     from: files
     to: oci://127.0.0.1:1/x/files
 `)
-	err := Publish(appCtx, "pub", "", true)
+	err := Publish(appCtx, PublishOptions{Id: "pub", NoSync: true})
 	if err == nil || !strings.Contains(err.Error(), "no local mirror") {
 		t.Errorf("expected a missing-mirror error, got %v", err)
 	}
@@ -222,10 +222,10 @@ packages:
     type: FS
     url: /tmp/files
 `)
-	if err := Publish(appCtx, "nope", "", true); err == nil {
+	if err := Publish(appCtx, PublishOptions{Id: "nope", NoSync: true}); err == nil {
 		t.Error("expected an error for an unknown publication")
 	}
-	if err := Publish(appCtx, "", "", true); err == nil {
+	if err := Publish(appCtx, PublishOptions{NoSync: true}); err == nil {
 		t.Error("expected an error when there are no publications")
 	}
 }
@@ -251,7 +251,7 @@ publications:
     gitTag: true
 `)
 
-	if err := Publish(appCtx, "bplan", "", false); err != nil {
+	if err := Publish(appCtx, PublishOptions{Id: "bplan"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	commit, message, found := repo.TagCommit("bplan/1.4.0")
@@ -262,14 +262,14 @@ publications:
 		t.Errorf("tag message %q should carry the published image digest", message)
 	}
 
-	if err := Publish(appCtx, "bplan", "", false); err != nil {
+	if err := Publish(appCtx, PublishOptions{Id: "bplan"}); err != nil {
 		t.Fatalf("an identical second publish should succeed, got %v", err)
 	}
 
 	repo.Commit(map[string]string{"a.yml": "second"})
 	// A fresh context: one process pulls a repository at most once.
 	appCtx.Drivers = drivers.NewFactory()
-	err := Publish(appCtx, "bplan", "", false)
+	err := Publish(appCtx, PublishOptions{Id: "bplan"})
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("publishing another commit under the same tag should fail, got %v", err)
 	}
@@ -299,7 +299,7 @@ publications:
     tag: "1.0"
     gitTag: true
 `)
-	err := Publish(appCtx, "bplan", "latest", true)
+	err := Publish(appCtx, PublishOptions{Id: "bplan", Tag: "latest", NoSync: true})
 	if err == nil || !strings.Contains(err.Error(), "--tag") {
 		t.Errorf("expected a --tag error, got %v", err)
 	}

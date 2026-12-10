@@ -3,12 +3,15 @@ package drivers
 import (
 	"archive/tar"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/opencontainers/go-digest"
@@ -16,55 +19,83 @@ import (
 	orasfile "oras.land/oras-go/v2/content/file"
 )
 
-// layerFile is an xtrapkg layer - a gzipped tar of a directory - written
-// to a temporary file, so its digest and size are known before it is
-// uploaded.
-type layerFile struct {
-	path       string
-	descriptor ocispec.Descriptor
+// ContentDigestAnnotation carries, on a published index, the digest of
+// the content it was built from (s. Layer.ContentDigest).
+const ContentDigestAnnotation = "de.ii.xtralink.content-digest"
+
+// ContentSource is one part of the content to publish: the files below
+// Root that Filter selects, placed in the directory Into. Name says which
+// part it is in errors.
+type ContentSource struct {
+	Name   string
+	Root   string
+	Filter Filter
+	Into   string
 }
 
-func (l *layerFile) open() (io.ReadCloser, error) { return os.Open(l.path) }
+// Layer is an xtrapkg layer - a gzipped tar of the content to publish -
+// written to a temporary file, so its digest and size are known before it
+// is uploaded.
+type Layer struct {
+	path       string
+	descriptor ocispec.Descriptor
+	// ContentDigest identifies the packed files by their paths, modes and
+	// contents alone, so the same content packed again - checked out anew,
+	// with other timestamps - has the same one. It is the sha256 over one
+	// line per file, sorted by path:
+	//   <path> NUL <unix mode, octal> NUL <sha256 of the content, or of the symlink target> LF
+	ContentDigest digest.Digest
+}
 
-func (l *layerFile) remove() { _ = os.Remove(l.path) }
+func (l *Layer) open() (io.ReadCloser, error) { return os.Open(l.path) }
 
-// buildLayer packs the files below root that filter selects, in the format
-// the oras file store gives a directory added under the name ".": entries
-// named relative to root, annotated with the digest of the uncompressed tar
-// and flagged for unpacking. Only regular files are packed; their
-// directories are implied by their paths.
-func buildLayer(root string, filter Filter) (*layerFile, error) {
-	if info, err := os.Stat(root); err != nil {
-		return nil, fmt.Errorf("cannot read the content to publish: %w", err)
-	} else if !info.IsDir() {
-		return nil, fmt.Errorf("the content to publish is not a directory: %s", root)
+// Remove deletes the layer's temporary file.
+func (l *Layer) Remove() { _ = os.Remove(l.path) }
+
+// contentFile is one file of the content to publish.
+type contentFile struct {
+	name   string // slash-separated path in the published content
+	path   string
+	source string
+	info   fs.FileInfo
+}
+
+// BuildLayer packs the merged files of sources, in the format the oras file
+// store gives a directory added under the name ".": entries named relative
+// to the content root, annotated with the digest of the uncompressed tar
+// and flagged for unpacking. Only regular files and symlinks are packed;
+// their directories are implied by their paths.
+func BuildLayer(sources []ContentSource) (*Layer, error) {
+	files, err := mergeContent(sources)
+	if err != nil {
+		return nil, err
 	}
 
 	out, err := os.CreateTemp("", "xtrapkg-layer-*.tar.gz")
 	if err != nil {
 		return nil, err
 	}
-	layer := &layerFile{path: out.Name()}
+	layer := &Layer{path: out.Name()}
 
 	compressedDigester := digest.Canonical.Digester()
 	uncompressedDigester := digest.Canonical.Digester()
 	gz := gzip.NewWriter(io.MultiWriter(out, compressedDigester.Hash()))
 	tw := tar.NewWriter(io.MultiWriter(gz, uncompressedDigester.Hash()))
 
-	err = writeTar(tw, root, filter)
+	layer.ContentDigest, err = writeTar(tw, files)
 	for _, closer := range []io.Closer{tw, gz, out} {
 		if closeErr := closer.Close(); err == nil {
 			err = closeErr
 		}
 	}
 	if err != nil {
-		layer.remove()
-		return nil, fmt.Errorf("could not pack %s: %w", root, err)
+		layer.Remove()
+		return nil, fmt.Errorf("could not pack the content to publish: %w", err)
 	}
 
 	info, err := os.Stat(layer.path)
 	if err != nil {
-		layer.remove()
+		layer.Remove()
 		return nil, err
 	}
 	layer.descriptor = ocispec.Descriptor{
@@ -80,8 +111,55 @@ func buildLayer(root string, filter Filter) (*layerFile, error) {
 	return layer, nil
 }
 
-func writeTar(tw *tar.Writer, root string, filter Filter) error {
-	return filepath.WalkDir(root, func(file string, entry fs.DirEntry, walkErr error) error {
+// mergeContent lists the files of sources, sorted by their published path.
+// A later source's file replaces an earlier one's at the same path; a file
+// where another source has a directory, or the reverse, is an error.
+func mergeContent(sources []ContentSource) ([]contentFile, error) {
+	files := map[string]contentFile{}
+	dirOwners := map[string]string{} // published directory -> first source with files below it
+
+	for _, source := range sources {
+		err := walkContent(source, func(file contentFile) error {
+			if owner, isDir := dirOwners[file.name]; isDir {
+				return mergeConflict(file.name, owner, source.Name)
+			}
+			for dir := path.Dir(file.name); dir != "."; dir = path.Dir(dir) {
+				if existing, isFile := files[dir]; isFile {
+					return mergeConflict(dir, existing.source, source.Name)
+				}
+				if _, known := dirOwners[dir]; !known {
+					dirOwners[dir] = source.Name
+				}
+			}
+			files[file.name] = file
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	merged := make([]contentFile, 0, len(files))
+	for _, file := range files {
+		merged = append(merged, file)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].name < merged[j].name })
+	return merged, nil
+}
+
+func mergeConflict(name, earlier, later string) error {
+	return fmt.Errorf("%s is a file in one and a directory in the other of %s and %s", name, earlier, later)
+}
+
+// walkContent hands every file of source its filter selects to visit.
+func walkContent(source ContentSource, visit func(contentFile) error) error {
+	if info, err := os.Stat(source.Root); err != nil {
+		return fmt.Errorf("%s: cannot read the content to publish: %w", source.Name, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("%s: the content to publish is not a directory: %s", source.Name, source.Root)
+	}
+
+	return filepath.WalkDir(source.Root, func(file string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -94,56 +172,89 @@ func writeTar(tw *tar.Writer, root string, filter Filter) error {
 		if !entry.Type().IsRegular() && entry.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		rel, err := filepath.Rel(root, file)
+		rel, err := filepath.Rel(source.Root, file)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if !filter.Matches(rel) {
+		if !source.Filter.Matches(rel) {
 			return nil
 		}
-		return writeTarEntry(tw, file, rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		return visit(contentFile{name: path.Join(source.Into, rel), path: file, source: source.Name, info: info})
 	})
 }
 
-// writeTarEntry packs a regular file or a symlink; a symlink is packed as
-// one, never followed.
-func writeTarEntry(tw *tar.Writer, file, name string) error {
-	info, err := os.Lstat(file)
-	if err != nil {
-		return err
-	}
-	var linkTarget string
-	if info.Mode()&fs.ModeSymlink != 0 {
-		if linkTarget, err = os.Readlink(file); err != nil {
-			return err
+// writeTar packs files in order and returns their content digest (s.
+// Layer.ContentDigest), computed from the very bytes packed.
+func writeTar(tw *tar.Writer, files []contentFile) (digest.Digest, error) {
+	contentDigester := digest.Canonical.Digester()
+	for _, file := range files {
+		mode := unixMode(file.info.Mode())
+		dataDigest, err := writeTarEntry(tw, file, mode)
+		if err != nil {
+			return "", err
 		}
-		if !symlinkStaysInside(name, linkTarget) {
-			return fmt.Errorf("symlink %s points outside the published content: %s", name, linkTarget)
+		fmt.Fprintf(contentDigester.Hash(), "%s\x00%o\x00%s\n", file.name, mode, dataDigest)
+	}
+	return contentDigester.Digest(), nil
+}
+
+// unixMode is the file mode as stat reports it on unix: type and permission
+// bits. A symlink's permissions mean nothing and differ between systems,
+// so they are always 0777.
+func unixMode(mode fs.FileMode) uint32 {
+	const regularFile, symlink = 0o100000, 0o120000
+	if mode&fs.ModeSymlink != 0 {
+		return symlink | 0o777
+	}
+	return regularFile | uint32(mode.Perm())
+}
+
+// writeTarEntry packs a regular file or a symlink - a symlink as one,
+// never followed - and returns the sha256 of the file's content or of the
+// symlink's target.
+func writeTarEntry(tw *tar.Writer, file contentFile, mode uint32) (string, error) {
+	var linkTarget string
+	if file.info.Mode()&fs.ModeSymlink != 0 {
+		var err error
+		if linkTarget, err = os.Readlink(file.path); err != nil {
+			return "", err
+		}
+		if !symlinkStaysInside(file.name, linkTarget) {
+			return "", fmt.Errorf("symlink %s points outside the published content: %s", file.name, linkTarget)
 		}
 	}
 
-	header, err := tar.FileInfoHeader(info, linkTarget)
+	header, err := tar.FileInfoHeader(file.info, linkTarget)
 	if err != nil {
-		return err
+		return "", err
 	}
-	header.Name = name
+	header.Name = file.name
+	header.Mode = int64(mode & 0o777)
 	header.Uid, header.Gid = 0, 0
 	header.Uname, header.Gname = "", ""
 	if err := tw.WriteHeader(header); err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return nil
+		return "", err
 	}
 
-	in, err := os.Open(file)
+	data := sha256.New()
+	if linkTarget != "" {
+		data.Write([]byte(linkTarget))
+		return hex.EncodeToString(data.Sum(nil)), nil
+	}
+	in, err := os.Open(file.path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
-	_, err = io.Copy(tw, in)
-	return err
+	if _, err := io.Copy(io.MultiWriter(tw, data), in); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(data.Sum(nil)), nil
 }
 
 // symlinkStaysInside reports whether a symlink at name - slash-separated,
@@ -156,69 +267,6 @@ func symlinkStaysInside(name, target string) bool {
 	}
 	resolved := path.Join(path.Dir(name), target)
 	return resolved != ".." && !strings.HasPrefix(resolved, "../")
-}
-
-// extractTarGzip unpacks a gzipped tar into destination. Only regular files,
-// directories and symlinks are extracted; an entry that would land outside
-// destination, or a symlink pointing out of it, is an error.
-func extractTarGzip(archivePath, destination string) error {
-	in, err := os.Open(archivePath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	gz, err := gzip.NewReader(in)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-
-	if err := os.MkdirAll(destination, 0o755); err != nil {
-		return err
-	}
-
-	tr := tar.NewReader(gz)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		name := path.Clean(strings.TrimSpace(header.Name))
-		if name == "." || name == "/" {
-			continue
-		}
-		target := filepath.Join(destination, filepath.FromSlash(name))
-		rel, err := filepath.Rel(destination, target)
-		if err != nil {
-			return err
-		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("tar entry escapes destination: %s", header.Name)
-		}
-
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := writeReaderToFile(tr, target); err != nil {
-				return err
-			}
-		case tar.TypeSymlink:
-			if !symlinkStaysInside(name, header.Linkname) {
-				return fmt.Errorf("tar symlink %s points outside destination: %s", header.Name, header.Linkname)
-			}
-			if err := writeSymlink(header.Linkname, target); err != nil {
-				return err
-			}
-		}
-	}
 }
 
 func writeSymlink(linkTarget, path string) error {

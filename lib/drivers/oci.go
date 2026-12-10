@@ -8,13 +8,13 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -25,6 +25,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	orasfile "oras.land/oras-go/v2/content/file"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -33,6 +34,10 @@ import (
 )
 
 const xtrapkgMediaType = "application/vnd.iide.xtrapkg"
+
+// dockerManifestListMediaType is the docker counterpart of an OCI index,
+// which images on docker registries are still published as.
+const dockerManifestListMediaType = "application/vnd.docker.distribution.manifest.list.v2+json"
 
 type ociDriver struct{ logger zerolog.Logger }
 
@@ -59,77 +64,20 @@ func (d *ociDriver) Sync(remote Remote) error {
 	}
 
 	ctx := context.Background()
-	manifest, manifestRaw, err := fetchManifest(ctx, repo, reference)
-	if err != nil {
-		return fmt.Errorf("could not fetch oci manifest %s:%s: %w", repoRef, reference, err)
+	var content string
+	switch remote.Format {
+	case "", OCIFormatXtrapkg:
+		content, err = d.syncXtrapkg(ctx, repo, repoRef, reference)
+	case OCIFormatArtifact, OCIFormatImage:
+		content, err = d.syncUnpacked(ctx, repo, repoRef, reference, remote.Format)
+	default:
+		err = fmt.Errorf("unknown oci format %q (allowed: %s)", remote.Format, strings.Join(OCIFormats, ", "))
 	}
-
-	if err := validateArtifactType(manifest.ArtifactType); err != nil {
+	if err != nil {
 		return err
 	}
-	if len(manifest.Layers) == 0 {
-		return fmt.Errorf("oci manifest has no layers")
-	}
-	// The first layer carries the whole package: a zip in older images, a
-	// gzipped tar in the ones Push builds.
-	firstLayer := manifest.Layers[0]
-	extract, ok := layerExtractors[firstLayer.MediaType]
-	if !ok {
-		return fmt.Errorf("first layer mediaType must be %s or archive/zip, got: %s", ocispec.MediaTypeImageLayerGzip, firstLayer.MediaType)
-	}
 
-	cacheRoot := filepath.Join(os.TempDir(), "xtralink-cache", "oci", hashStringOCI(repoRef+"|"+reference))
-	layerDigestState := filepath.Join(cacheRoot, ".layer-digest")
-	manifestState := filepath.Join(cacheRoot, "manifest.json")
-	cacheLayer := filepath.Join(cacheRoot, "layer")
-	cacheExtracted := filepath.Join(cacheRoot, "data")
-
-	cacheFresh := ociCacheHasLayerDigest(layerDigestState, firstLayer.Digest.String())
-	if _, err := os.Stat(cacheExtracted); os.IsNotExist(err) {
-		cacheFresh = false
-	}
-
-	if !cacheFresh {
-		if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
-			return fmt.Errorf("could not create oci cache root (%s): %w", cacheRoot, err)
-		}
-
-		layerRC, err := repo.Fetch(ctx, firstLayer)
-		if err != nil {
-			return fmt.Errorf("could not fetch oci layer %s: %w", firstLayer.Digest, err)
-		}
-		if err := writeReaderToFile(layerRC, cacheLayer); err != nil {
-			layerRC.Close()
-			return fmt.Errorf("could not write oci layer (%s): %w", cacheLayer, err)
-		}
-		layerRC.Close()
-
-		if err := os.RemoveAll(cacheExtracted); err != nil {
-			return fmt.Errorf("could not clear oci cache dir (%s): %w", cacheExtracted, err)
-		}
-		if err := extract(cacheLayer, cacheExtracted); err != nil {
-			return fmt.Errorf("could not extract oci layer: %w", err)
-		}
-
-		if err := os.WriteFile(layerDigestState, []byte(firstLayer.Digest.String()), 0o644); err != nil {
-			return fmt.Errorf("could not write oci cache layer digest state (%s): %w", layerDigestState, err)
-		}
-		if err := os.WriteFile(manifestState, manifestRaw, 0o644); err != nil {
-			return fmt.Errorf("could not write oci manifest cache (%s): %w", manifestState, err)
-		}
-		d.logger.Info().
-			Str("repository", repoRef).
-			Str("reference", reference).
-			Str("cache_root", cacheRoot).
-			Msg("refreshed oci cache")
-	} else {
-		d.logger.Debug().
-			Str("repository", repoRef).
-			Str("reference", reference).
-			Msg("oci cache unchanged")
-	}
-
-	sourcePath, err := resolveOCISubpath(cacheExtracted, remote.Path)
+	sourcePath, err := resolveOCISubpath(content, remote.Path)
 	if err != nil {
 		return err
 	}
@@ -147,9 +95,85 @@ func (d *ociDriver) Sync(remote Remote) error {
 	return nil
 }
 
-// Push packs the files of push.Source that push.Filter selects into one
-// layer and publishes it as an index over an amd64 and an arm64 image, both
-// carrying that layer. It returns the digest of the index.
+// syncXtrapkg pulls the xtrapkg image at reference into the cache and
+// returns the directory holding its content.
+func (d *ociDriver) syncXtrapkg(ctx context.Context, repo oras.ReadOnlyTarget, repoRef, reference string) (string, error) {
+	manifest, manifestRaw, err := fetchManifest(ctx, repo, reference, anyManifestForThisArch)
+	if err != nil {
+		return "", fmt.Errorf("could not fetch oci manifest %s:%s: %w", repoRef, reference, err)
+	}
+
+	if err := validateArtifactType(manifest.ArtifactType); err != nil {
+		return "", err
+	}
+	if len(manifest.Layers) == 0 {
+		return "", fmt.Errorf("oci manifest has no layers")
+	}
+	// The first layer carries the whole package: a zip in older images, a
+	// gzipped tar in the ones Push builds.
+	firstLayer := manifest.Layers[0]
+	extract, ok := layerExtractors[firstLayer.MediaType]
+	if !ok {
+		return "", fmt.Errorf("first layer mediaType must be %s or archive/zip, got: %s", ocispec.MediaTypeImageLayerGzip, firstLayer.MediaType)
+	}
+
+	cacheRoot := filepath.Join(os.TempDir(), "xtralink-cache", "oci", hashStringOCI(repoRef+"|"+reference))
+	layerDigestState := filepath.Join(cacheRoot, ".layer-digest")
+	manifestState := filepath.Join(cacheRoot, "manifest.json")
+	cacheLayer := filepath.Join(cacheRoot, "layer")
+	cacheExtracted := filepath.Join(cacheRoot, "data")
+
+	cacheFresh := ociCacheHasLayerDigest(layerDigestState, firstLayer.Digest.String())
+	if _, err := os.Stat(cacheExtracted); os.IsNotExist(err) {
+		cacheFresh = false
+	}
+
+	if !cacheFresh {
+		if err := os.MkdirAll(cacheRoot, 0o755); err != nil {
+			return "", fmt.Errorf("could not create oci cache root (%s): %w", cacheRoot, err)
+		}
+
+		layerRC, err := repo.Fetch(ctx, firstLayer)
+		if err != nil {
+			return "", fmt.Errorf("could not fetch oci layer %s: %w", firstLayer.Digest, err)
+		}
+		if err := writeReaderToFile(layerRC, cacheLayer); err != nil {
+			layerRC.Close()
+			return "", fmt.Errorf("could not write oci layer (%s): %w", cacheLayer, err)
+		}
+		layerRC.Close()
+
+		if err := os.RemoveAll(cacheExtracted); err != nil {
+			return "", fmt.Errorf("could not clear oci cache dir (%s): %w", cacheExtracted, err)
+		}
+		if err := extract(cacheLayer, cacheExtracted); err != nil {
+			return "", fmt.Errorf("could not extract oci layer: %w", err)
+		}
+
+		if err := os.WriteFile(layerDigestState, []byte(firstLayer.Digest.String()), 0o644); err != nil {
+			return "", fmt.Errorf("could not write oci cache layer digest state (%s): %w", layerDigestState, err)
+		}
+		if err := os.WriteFile(manifestState, manifestRaw, 0o644); err != nil {
+			return "", fmt.Errorf("could not write oci manifest cache (%s): %w", manifestState, err)
+		}
+		d.logger.Info().
+			Str("repository", repoRef).
+			Str("reference", reference).
+			Str("cache_root", cacheRoot).
+			Msg("refreshed oci cache")
+	} else {
+		d.logger.Debug().
+			Str("repository", repoRef).
+			Str("reference", reference).
+			Msg("oci cache unchanged")
+	}
+
+	return cacheExtracted, nil
+}
+
+// Push publishes push.Content as an index over an amd64 and an arm64 image,
+// both carrying that one layer, tagged push.Tag and each of push.AlsoTags.
+// It returns the digest of the index.
 func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 	repository, err := normalizeOCIRepository(push.Target.URL)
 	if err != nil {
@@ -159,9 +183,9 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 		return "", fmt.Errorf("oci push repository is empty")
 	}
 
-	reference := strings.TrimSpace(push.TargetTag)
-	if reference == "" {
-		reference = "latest"
+	tag := strings.TrimSpace(push.Tag)
+	if tag == "" {
+		tag = "latest"
 	}
 
 	repo, err := remoteRepository(repository, push.Target.User, push.Target.Password)
@@ -169,27 +193,60 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 		return "", err
 	}
 
-	layer, err := buildLayer(push.Source.ResolvedLocalPath, push.Filter)
-	if err != nil {
-		return "", err
-	}
-	defer layer.remove()
-
-	index, err := d.pushArtifact(context.Background(), repo, layer, reference)
+	index, err := d.pushArtifact(context.Background(), repo, push.Content, append([]string{tag}, push.AlsoTags...))
 	if err != nil {
 		return "", err
 	}
 
 	d.logger.Info().
 		Str("repository", repository).
-		Str("reference", reference).
+		Str("reference", tag).
+		Strs("also_tags", push.AlsoTags).
 		Str("digest", index.Digest.String()).
 		Msg("pushed oci artifact")
 
 	return index.Digest, nil
 }
 
-func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *layerFile, tag string) (*ocispec.Descriptor, error) {
+// PublishedContentDigest returns the content digest the index at
+// target:tag was published with - empty when there is no such tag, or the
+// index carries none.
+func (d *ociDriver) PublishedContentDigest(target Remote, tag string) (digest.Digest, error) {
+	repository, err := normalizeOCIRepository(target.URL)
+	if err != nil {
+		return "", err
+	}
+	repo, err := remoteRepository(repository, target.User, target.Password)
+	if err != nil {
+		return "", err
+	}
+	return publishedContentDigest(context.Background(), repo, tag)
+}
+
+func publishedContentDigest(ctx context.Context, repo oras.ReadOnlyTarget, tag string) (digest.Digest, error) {
+	desc, err := repo.Resolve(ctx, tag)
+	if errors.Is(err, errdef.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("could not resolve tag %q: %w", tag, err)
+	}
+	raw, err := content.FetchAll(ctx, repo, desc)
+	if err != nil {
+		return "", fmt.Errorf("could not fetch the image tagged %q: %w", tag, err)
+	}
+	var annotated struct {
+		Annotations map[string]string `json:"annotations"`
+	}
+	if err := json.Unmarshal(raw, &annotated); err != nil {
+		return "", fmt.Errorf("could not decode the image tagged %q: %w", tag, err)
+	}
+	return digest.Digest(annotated.Annotations[ContentDigestAnnotation]), nil
+}
+
+// pushArtifact pushes layer once and tags the index over it with each of
+// tags - a tag only points at what was already pushed.
+func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *Layer, tags []string) (*ocispec.Descriptor, error) {
 	content, err := layer.open()
 	if err != nil {
 		return nil, err
@@ -209,11 +266,21 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *l
 		manifests = append(manifests, *manifest)
 	}
 
-	index, err := d.pushIndex(ctx, manifests, xtrapkgMediaType, repo, tag)
+	index, err := d.createIndex(manifests, xtrapkgMediaType, layer.ContentDigest)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create oci index: %w", err)
 	}
-	return index, nil
+	if err := pushIfMissing(ctx, repo, index.Descriptor, bytes.NewReader(index.Blob)); err != nil {
+		return nil, fmt.Errorf("push index failed: %w", err)
+	}
+	d.logger.Debug().Str("indexDigest", index.Descriptor.Digest.String()).Msg("created index digest")
+
+	for _, tag := range tags {
+		if err := repo.Tag(ctx, index.Descriptor, tag); err != nil {
+			return nil, fmt.Errorf("tag index as %q failed: %w", tag, err)
+		}
+	}
+	return &index.Descriptor, nil
 }
 
 // pushImage pushes the config and the manifest of the image for arch. The
@@ -244,22 +311,6 @@ func (d *ociDriver) pushImage(ctx context.Context, repo oras.Target, layer ocisp
 	return &manifest.Descriptor, nil
 }
 
-func (d *ociDriver) pushIndex(ctx context.Context, manifestDesc []ocispec.Descriptor, artifactType string, repo oras.Target, tag string) (*ocispec.Descriptor, error) {
-	index, err := d.createIndex(manifestDesc, artifactType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create index: %v", err)
-	}
-	if err := pushIfMissing(ctx, repo, index.Descriptor, bytes.NewReader(index.Blob)); err != nil {
-		return nil, fmt.Errorf("push index failed: %v", err)
-	}
-	d.logger.Debug().Str("indexDigest", index.Descriptor.Digest.String()).Msg("created index digest")
-
-	if err := repo.Tag(ctx, index.Descriptor, tag); err != nil {
-		return nil, fmt.Errorf("tag index failed: %v", err)
-	}
-	return &index.Descriptor, nil
-}
-
 // pushIfMissing skips content the repository already holds - both images
 // share the one layer, and republishing unchanged content repeats them all.
 func pushIfMissing(ctx context.Context, repo oras.Target, desc ocispec.Descriptor, content io.Reader) error {
@@ -273,12 +324,13 @@ func pushIfMissing(ctx context.Context, repo oras.Target, desc ocispec.Descripto
 	return repo.Push(ctx, desc, content)
 }
 
-func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string) (*imagePart, error) {
+func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string, contentDigest digest.Digest) (*imagePart, error) {
 	index := ocispec.Index{
 		Versioned:    specs.Versioned{SchemaVersion: 2},
 		MediaType:    ocispec.MediaTypeImageIndex,
 		ArtifactType: artifactType,
 		Manifests:    manifestDesc,
+		Annotations:  map[string]string{ContentDigestAnnotation: contentDigest.String()},
 	}
 
 	indexBytes, err := json.Marshal(index)
@@ -464,9 +516,9 @@ func speaksHTTPS(transport http.RoundTripper, registry string) bool {
 }
 
 // fetchManifest resolves reference to the image manifest to pull. An index
-// - what Push publishes - is narrowed to the image for this machine's
-// architecture, or else its first image.
-func fetchManifest(ctx context.Context, repo oras.ReadOnlyTarget, reference string) (ocispec.Manifest, []byte, error) {
+// - what Push publishes, or a multi-platform image - is narrowed to one of
+// its images by choose.
+func fetchManifest(ctx context.Context, repo oras.ReadOnlyTarget, reference string, choose manifestChooser) (ocispec.Manifest, []byte, error) {
 	desc, err := repo.Resolve(ctx, reference)
 	if err != nil {
 		return ocispec.Manifest{}, nil, err
@@ -476,7 +528,7 @@ func fetchManifest(ctx context.Context, repo oras.ReadOnlyTarget, reference stri
 		return ocispec.Manifest{}, nil, err
 	}
 
-	if desc.MediaType == ocispec.MediaTypeImageIndex {
+	if desc.MediaType == ocispec.MediaTypeImageIndex || desc.MediaType == dockerManifestListMediaType {
 		var index ocispec.Index
 		if err := json.Unmarshal(raw, &index); err != nil {
 			return ocispec.Manifest{}, nil, fmt.Errorf("could not decode oci index: %w", err)
@@ -484,7 +536,11 @@ func fetchManifest(ctx context.Context, repo oras.ReadOnlyTarget, reference stri
 		if len(index.Manifests) == 0 {
 			return ocispec.Manifest{}, nil, fmt.Errorf("oci index has no manifests")
 		}
-		raw, err = content.FetchAll(ctx, repo, manifestForThisArch(index.Manifests))
+		chosen, err := choose(index.Manifests)
+		if err != nil {
+			return ocispec.Manifest{}, nil, err
+		}
+		raw, err = content.FetchAll(ctx, repo, chosen)
 		if err != nil {
 			return ocispec.Manifest{}, nil, err
 		}
@@ -495,15 +551,6 @@ func fetchManifest(ctx context.Context, repo oras.ReadOnlyTarget, reference stri
 		return ocispec.Manifest{}, nil, fmt.Errorf("could not decode oci manifest: %w", err)
 	}
 	return manifest, raw, nil
-}
-
-func manifestForThisArch(manifests []ocispec.Descriptor) ocispec.Descriptor {
-	for _, m := range manifests {
-		if m.Platform != nil && m.Platform.Architecture == runtime.GOARCH {
-			return m
-		}
-	}
-	return manifests[0]
 }
 
 // layerExtractors unpack a package layer by its media type.

@@ -1,0 +1,122 @@
+package drivers
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func buildAndUnpack(t *testing.T, sources ...ContentSource) string {
+	t.Helper()
+	layer, err := BuildLayer(sources)
+	if err != nil {
+		t.Fatalf("BuildLayer: %v", err)
+	}
+	defer layer.Remove()
+	unpacked := t.TempDir()
+	if err := extractTarGzip(layer.path, unpacked); err != nil {
+		t.Fatalf("extractTarGzip: %v", err)
+	}
+	return unpacked
+}
+
+func contentDigest(t *testing.T, sources ...ContentSource) string {
+	t.Helper()
+	layer, err := BuildLayer(sources)
+	if err != nil {
+		t.Fatalf("BuildLayer: %v", err)
+	}
+	defer layer.Remove()
+	return layer.ContentDigest.String()
+}
+
+func TestBuildLayer_MergesSourcesInOrderLaterWins(t *testing.T) {
+	base, schema, config := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTree(t, base, map[string]string{"config/a.yml": "base", "www/x.html": "base", "www/keep.html": "base", ".git/HEAD": "x"})
+	writeTree(t, schema, map[string]string{"schema/s.xsd": "schema", "x.html": "schema", "skipped.md": "x"})
+	writeTree(t, config, map[string]string{"config/a.yml": "config", ".xtralink/m": "x"})
+
+	unpacked := buildAndUnpack(t,
+		ContentSource{Name: "base", Root: base},
+		ContentSource{Name: "schema", Root: schema, Into: "www", Filter: Filter{Exclude: []string{"*.md"}}},
+		ContentSource{Name: "config", Root: config},
+	)
+
+	assertFiles(t, unpacked, "config/a.yml", "www/keep.html", "www/schema/s.xsd", "www/x.html")
+	assertFileContent(t, filepath.Join(unpacked, "config", "a.yml"), "config")
+	assertFileContent(t, filepath.Join(unpacked, "www", "x.html"), "schema")
+}
+
+func TestBuildLayer_FileWhereAnotherSourceHasADirectoryIsError(t *testing.T) {
+	file, dir := t.TempDir(), t.TempDir()
+	writeTree(t, file, map[string]string{"www": "a file"})
+	writeTree(t, dir, map[string]string{"www/index.html": "html"})
+
+	for _, order := range [][]ContentSource{
+		{{Name: "file source", Root: file}, {Name: "dir source", Root: dir}},
+		{{Name: "dir source", Root: dir}, {Name: "file source", Root: file}},
+	} {
+		layer, err := BuildLayer(order)
+		if err == nil {
+			layer.Remove()
+			t.Fatalf("%s then %s: expected a conflict", order[0].Name, order[1].Name)
+		}
+		if !strings.Contains(err.Error(), "file source") || !strings.Contains(err.Error(), "dir source") || !strings.Contains(err.Error(), "www") {
+			t.Errorf("error %q should name the path and both sources", err)
+		}
+	}
+}
+
+func TestContentDigest_FollowsPathsModesAndContentNotTimestamps(t *testing.T) {
+	files := map[string]string{"a.yml": "a", "sub/b.yml": "b"}
+	original, copied := t.TempDir(), t.TempDir()
+	writeTree(t, original, files)
+	writeTree(t, copied, files)
+	symlink(t, "a.yml", filepath.Join(original, "link"))
+	symlink(t, "a.yml", filepath.Join(copied, "link"))
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(copied, "a.yml"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	digest := contentDigest(t, ContentSource{Name: "original", Root: original})
+	if got := contentDigest(t, ContentSource{Name: "copied", Root: copied}); got != digest {
+		t.Fatalf("the same content with other timestamps has digest %s, want %s", got, digest)
+	}
+
+	changes := map[string]func(root string){
+		"content": func(root string) { writeTree(t, root, map[string]string{"a.yml": "changed"}) },
+		"mode": func(root string) {
+			if err := os.Chmod(filepath.Join(root, "a.yml"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"symlink target": func(root string) {
+			os.Remove(filepath.Join(root, "link"))
+			symlink(t, "sub/b.yml", filepath.Join(root, "link"))
+		},
+		"path": func(root string) {
+			if err := os.Rename(filepath.Join(root, "sub"), filepath.Join(root, "moved")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"placement": func(string) {},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeTree(t, root, files)
+			symlink(t, "a.yml", filepath.Join(root, "link"))
+			change(root)
+			into := ""
+			if name == "placement" {
+				into = "elsewhere"
+			}
+			if got := contentDigest(t, ContentSource{Name: name, Root: root, Into: into}); got == digest {
+				t.Errorf("changing the %s left the digest unchanged", name)
+			}
+		})
+	}
+}

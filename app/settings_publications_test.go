@@ -208,7 +208,7 @@ publications:
 	}
 
 	bplan, _ := settings.GetPublication("bplan")
-	if bplan.From != "configs" || bplan.Tag != "1.4.0" || !bplan.GitTag || bplan.Exclude[0] != "**/*.md" {
+	if len(bplan.Sources) != 1 || bplan.Sources[0].From != "configs" || bplan.Tag != "1.4.0" || !bplan.GitTag || bplan.Sources[0].Exclude[0] != "**/*.md" {
 		t.Errorf("bplan = %+v", bplan)
 	}
 	if other, _ := settings.GetPublication("other"); other.Tag != "latest" {
@@ -258,7 +258,7 @@ publications:
     to: oci://ghcr.io/x/a
     tag: "1.0"
     gitTag: true
-`, "requires a GIT package"},
+`, "requires at least one GIT source"},
 		"gitTag with explicit latest": {packages + `
 publications:
   - id: a

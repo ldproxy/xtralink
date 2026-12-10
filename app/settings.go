@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -82,6 +83,9 @@ type Package struct {
 	Password  string `yaml:"password,omitempty"`
 	Path      string `yaml:"path,omitempty"`
 	LocalPath string `yaml:"localPath,omitempty"`
+	// Format is how an OCI package is pulled: "xtrapkg" (default),
+	// "artifact" or "image" (s. drivers.OCIFormats).
+	Format string `yaml:"format,omitempty"`
 	// Include and Exclude restrict what lands in the local mirror (s.
 	// drivers.Filter).
 	Include []string `yaml:"include,omitempty"`
@@ -98,25 +102,43 @@ func (p Package) Filter() drivers.Filter {
 	return drivers.Filter{Include: p.Include, Exclude: p.Exclude}
 }
 
-// Publication publishes part of a package's local mirror as an OCI image.
+// Publication publishes parts of package mirrors, merged, as an OCI image.
 type Publication struct {
 	Id string `yaml:"id"`
-	// From is the id of the package whose mirror is published.
-	From string `yaml:"from"`
+	// From, Include and Exclude are shorthand for Sources holding just
+	// that one source; loading the settings turns them into it.
+	From    string   `yaml:"from,omitempty"`
+	Include []string `yaml:"include,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
+	// Sources are merged in order: a later source's file replaces an
+	// earlier one's at the same path.
+	Sources []PublicationSource `yaml:"sources,omitempty"`
 	// To is the OCI repository the image is pushed to.
 	To  string `yaml:"to"`
 	Tag string `yaml:"tag,omitempty"`
-	// Include and Exclude select the files that go into the image, relative
-	// to the mirror (s. drivers.Filter).
-	Include []string `yaml:"include,omitempty"`
-	Exclude []string `yaml:"exclude,omitempty"`
-	// GitTag also tags the published commit of a GIT package as
+	// AlsoTag are more tags for the pushed image, besides Tag.
+	AlsoTag []string `yaml:"alsoTag,omitempty"`
+	// GitTag also tags the published commit of every GIT source as
 	// "<Id>/<Tag>" (s. drivers.GitTag).
 	GitTag bool `yaml:"gitTag,omitempty"`
 }
 
-func (p Publication) Filter() drivers.Filter {
-	return drivers.Filter{Include: p.Include, Exclude: p.Exclude}
+// PublicationSource is the part of a package's mirror a publication takes.
+type PublicationSource struct {
+	// From is the id of the package.
+	From string `yaml:"from"`
+	// Path is the directory of the mirror the source starts at.
+	Path string `yaml:"path,omitempty"`
+	// Include and Exclude select files relative to Path (s.
+	// drivers.Filter).
+	Include []string `yaml:"include,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
+	// Into is the directory of the published content the files go to.
+	Into string `yaml:"into,omitempty"`
+}
+
+func (s PublicationSource) Filter() drivers.Filter {
+	return drivers.Filter{Include: s.Include, Exclude: s.Exclude}
 }
 
 // GitTagName is the git tag a publication with GitTag creates for tag.
@@ -301,6 +323,7 @@ func validateAndNormalize(settings *Settings) error {
 		r.Password = strings.TrimSpace(r.Password)
 		r.Path = strings.TrimSpace(r.Path)
 		r.LocalPath = strings.TrimSpace(r.LocalPath)
+		r.Format = strings.ToLower(strings.TrimSpace(r.Format))
 
 		if r.Type == "" {
 			return fmt.Errorf("packages[%d].type is required", i)
@@ -325,6 +348,10 @@ func validateAndNormalize(settings *Settings) error {
 			r.LocalPath = r.Id
 		}
 		if err := r.Filter().Validate(); err != nil {
+			return fmt.Errorf("packages[%d] (%s): %w", i, r.Id, err)
+		}
+
+		if err := validateAndNormalizeFormat(r); err != nil {
 			return fmt.Errorf("packages[%d] (%s): %w", i, r.Id, err)
 		}
 
@@ -491,6 +518,22 @@ func validateStepIds(wf workflows.Workflow, wi int, label string, steps []workfl
 	return nil
 }
 
+func validateAndNormalizeFormat(p *Package) error {
+	if p.Type != "OCI" {
+		if p.Format != "" {
+			return fmt.Errorf("format only applies to OCI packages")
+		}
+		return nil
+	}
+	if p.Format == "" {
+		p.Format = drivers.OCIFormatXtrapkg
+	}
+	if !slices.Contains(drivers.OCIFormats, p.Format) {
+		return fmt.Errorf("format=%q is invalid (allowed: %s)", p.Format, strings.Join(drivers.OCIFormats, ", "))
+	}
+	return nil
+}
+
 func validateCredentials(credentials []Credential) error {
 	for i := range credentials {
 		c := &credentials[i]
@@ -545,7 +588,6 @@ func validateAndNormalizePublications(settings *Settings) error {
 	for i := range settings.Publications {
 		p := &settings.Publications[i]
 		p.Id = strings.TrimSpace(p.Id)
-		p.From = strings.TrimSpace(p.From)
 		p.To = strings.TrimSpace(p.To)
 		p.Tag = strings.TrimSpace(p.Tag)
 		if p.Tag == "" {
@@ -563,27 +605,102 @@ func validateAndNormalizePublications(settings *Settings) error {
 		}
 		seenIds[p.Id] = true
 
-		if p.To == "" {
-			return fmt.Errorf("publications[%d] (%s): to is required", i, p.Id)
-		}
-		if err := p.Filter().Validate(); err != nil {
+		if err := validateAndNormalizePublication(settings, p); err != nil {
 			return fmt.Errorf("publications[%d] (%s): %w", i, p.Id, err)
-		}
-
-		source, err := settings.GetPackage(p.From)
-		if err != nil {
-			return fmt.Errorf("publications[%d] (%s): from: %w", i, p.Id, err)
-		}
-		if p.GitTag {
-			if source.Type != "GIT" {
-				return fmt.Errorf("publications[%d] (%s): gitTag requires a GIT package, but %q is %s", i, p.Id, source.Id, source.Type)
-			}
-			if err := CheckGitTaggable(p.Tag); err != nil {
-				return fmt.Errorf("publications[%d] (%s): %w", i, p.Id, err)
-			}
 		}
 	}
 	return nil
+}
+
+func validateAndNormalizePublication(settings *Settings, p *Publication) error {
+	if p.To == "" {
+		return errors.New("to is required")
+	}
+	for j := range p.AlsoTag {
+		p.AlsoTag[j] = strings.TrimSpace(p.AlsoTag[j])
+		if p.AlsoTag[j] == "" {
+			return fmt.Errorf("alsoTag[%d] is empty", j)
+		}
+	}
+
+	if err := foldShorthandSource(p); err != nil {
+		return err
+	}
+	hasGitSource := false
+	for j := range p.Sources {
+		source := &p.Sources[j]
+		pkg, err := validateAndNormalizeSource(settings, source)
+		if err != nil {
+			return fmt.Errorf("sources[%d]: %w", j, err)
+		}
+		hasGitSource = hasGitSource || pkg.Type == "GIT"
+	}
+
+	if p.GitTag {
+		if !hasGitSource {
+			return errors.New("gitTag requires at least one GIT source")
+		}
+		if err := CheckGitTaggable(p.Tag); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// foldShorthandSource turns From, Include and Exclude into the one source
+// they stand for, so that Sources is all the rest of xtralink looks at.
+func foldShorthandSource(p *Publication) error {
+	p.From = strings.TrimSpace(p.From)
+	hasShorthand := p.From != "" || len(p.Include) > 0 || len(p.Exclude) > 0
+	switch {
+	case hasShorthand && len(p.Sources) > 0:
+		return errors.New("set either from (with include/exclude) or sources, not both")
+	case len(p.Sources) > 0:
+		return nil
+	case p.From == "":
+		return errors.New("from or sources is required")
+	}
+	p.Sources = []PublicationSource{{From: p.From, Include: p.Include, Exclude: p.Exclude}}
+	p.From, p.Include, p.Exclude = "", nil, nil
+	return nil
+}
+
+func validateAndNormalizeSource(settings *Settings, source *PublicationSource) (*Package, error) {
+	source.From = strings.TrimSpace(source.From)
+	if source.From == "" {
+		return nil, errors.New("from is required")
+	}
+	pkg, err := settings.GetPackage(source.From)
+	if err != nil {
+		return nil, fmt.Errorf("from: %w", err)
+	}
+	if source.Path, err = cleanSubdir(source.Path); err != nil {
+		return nil, fmt.Errorf("path: %w", err)
+	}
+	if source.Into, err = cleanSubdir(source.Into); err != nil {
+		return nil, fmt.Errorf("into: %w", err)
+	}
+	if err := source.Filter().Validate(); err != nil {
+		return nil, err
+	}
+	return pkg, nil
+}
+
+// cleanSubdir cleans a slash-separated directory below some root, which
+// it must not leave. The root itself is "".
+func cleanSubdir(dir string) (string, error) {
+	dir = filepath.ToSlash(strings.TrimSpace(dir))
+	if path.IsAbs(dir) || filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%q must be relative", dir)
+	}
+	cleaned := path.Clean(dir)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("%q leaves its root", dir)
+	}
+	if cleaned == "." {
+		return "", nil
+	}
+	return cleaned, nil
 }
 
 // CheckGitTaggable refuses tags that move: a git tag is set once and never

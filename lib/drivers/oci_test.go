@@ -90,15 +90,15 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 	})
 	filter := Filter{Include: []string{"bplan/**", "shared/**"}, Exclude: []string{"**/*.md"}}
 
-	layer, err := buildLayer(source, filter)
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source, Filter: filter}})
 	if err != nil {
-		t.Fatalf("buildLayer: %v", err)
+		t.Fatalf("BuildLayer: %v", err)
 	}
-	defer layer.remove()
+	defer layer.Remove()
 
 	store := memory.New()
 	driver := NewOCIDriver(zerolog.Nop())
-	indexDesc, err := driver.pushArtifact(ctx, store, layer, "1.0.0")
+	indexDesc, err := driver.pushArtifact(ctx, store, layer, []string{"1.0.0"})
 	if err != nil {
 		t.Fatalf("pushArtifact: %v", err)
 	}
@@ -166,12 +166,12 @@ func roundTrip(t *testing.T, registry string) {
 	driver := NewOCIDriver(zerolog.Nop())
 
 	url := "oci://" + registry + "/test/roundtrip"
-	if _, err := driver.Push(PushRequest{
-		Source:    Remote{ResolvedLocalPath: source},
-		Target:    Remote{URL: url},
-		TargetTag: "1.0.0",
-		Filter:    Filter{Exclude: []string{"*.md"}},
-	}); err != nil {
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source, Filter: Filter{Exclude: []string{"*.md"}}}})
+	if err != nil {
+		t.Fatalf("BuildLayer: %v", err)
+	}
+	defer layer.Remove()
+	if _, err := driver.Push(PushRequest{Content: layer, Target: Remote{URL: url}, Tag: "1.0.0"}); err != nil {
 		t.Fatalf("Push: %v", err)
 	}
 

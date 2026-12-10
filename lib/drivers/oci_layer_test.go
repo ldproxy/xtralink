@@ -26,11 +26,11 @@ func TestLayer_KeepsSymlinksAsSymlinks(t *testing.T) {
 	symlink(t, "../a.yml", filepath.Join(source, "sub", "up.yml"))
 	symlink(t, "sub", filepath.Join(source, "alias"))
 
-	layer, err := buildLayer(source, Filter{})
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source}})
 	if err != nil {
-		t.Fatalf("buildLayer: %v", err)
+		t.Fatalf("BuildLayer: %v", err)
 	}
-	defer layer.remove()
+	defer layer.Remove()
 
 	unpacked := t.TempDir()
 	if err := extractTarGzip(layer.path, unpacked); err != nil {
@@ -48,9 +48,9 @@ func TestLayer_RefusesSymlinksLeavingTheContent(t *testing.T) {
 	for _, target := range []string{"../outside", "sub/../../outside", "/etc/passwd"} {
 		source := t.TempDir()
 		symlink(t, target, filepath.Join(source, "bad"))
-		if layer, err := buildLayer(source, Filter{}); err == nil {
-			layer.remove()
-			t.Errorf("symlink to %q: expected buildLayer to refuse it", target)
+		if layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source}}); err == nil {
+			layer.Remove()
+			t.Errorf("symlink to %q: expected BuildLayer to refuse it", target)
 		}
 	}
 }
