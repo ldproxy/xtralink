@@ -2,6 +2,11 @@
 node = "26"
 go = "1.26"
 
+[settings]
+# The pinned toolchain must win over a go or node earlier in PATH (e.g. Homebrew): mise
+# sets GOROOT to the pinned Go, and any other go binary fails against it.
+activate_aggressive = true
+
 [hooks]
 postinstall = { task = "setup" }
 
@@ -42,4 +47,12 @@ run = '''
 interactive = true
 run = '''
   go test -race -v --cover -skip TestPkgPush ./...
+'''
+
+[tasks.test-node]
+interactive = true
+depends = ["build-lib"]
+run = '''
+  ext=$([ "$(uname -s)" = Darwin ] && echo dylib || echo so)
+  GENFFI_LIBRARY_XTRALINK="$PWD/dist/libxtralink.$ext" node --test 'ffi/node-test/*.test.ts'
 '''

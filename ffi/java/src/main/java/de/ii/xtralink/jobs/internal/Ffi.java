@@ -73,19 +73,6 @@ final class Ffi {
   }
 
   /**
-   * Set {@code -Dgenffi.threads.xtralink=prefix} to name the threads this binding starts
-   * {@code prefix-upcall}, {@code prefix-answer-1} and so on, instead of {@code genffi-…}. Read
-   * whenever a thread is started, so setting it before the first call is enough.
-   *
-   * <p>Daemon threads: nothing the library waits on may keep the JVM alive.
-   */
-  static Thread thread$(Runnable r, String role) {
-    Thread t = new Thread(r, System.getProperty("genffi.threads." + LIB, "genffi") + "-" + role);
-    t.setDaemon(true);
-    return t;
-  }
-
-  /**
    * {@code invokeExact} is declared {@code throws Throwable}, and for a correctly
    * generated descriptor none of it can happen. Unwrapped rather than swallowed, so a
    * genuine {@code Error} still propagates as itself.
@@ -125,6 +112,20 @@ final class Ffi {
         : p.reinterpret(len).toArray(C_CHAR);
   }
 
+  /**
+   * Set {@code -Dgenffi.threads.xtralink=prefix} to name the threads this binding starts
+   * {@code prefix-upcall}, {@code prefix-answer-1} and so on, instead of {@code genffi-…}. Read
+   * once, when the binding is first used, so every thread it starts shares one prefix.
+   */
+  private static final String THREADS = System.getProperty("genffi.threads." + LIB, "genffi");
+
+  /** Daemon threads: nothing the library waits on may keep the JVM alive. */
+  static Thread thread$(Runnable r, String role) {
+    Thread t = new Thread(r, THREADS + "-" + role);
+    t.setDaemon(true);
+    return t;
+  }
+
   private static final ObjectMapper JSON = new ObjectMapper()
     .setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
     .registerModule(new Jdk8Module())
@@ -162,6 +163,9 @@ final class Ffi {
   private static final MethodHandle Ffi_WaitAny$MH =
       downcall("Ffi_WaitAny", FunctionDescriptor.of(C_LONG_LONG, C_INT));
 
+  private static final java.util.concurrent.atomic.AtomicInteger COLLECTORS =
+      new java.util.concurrent.atomic.AtomicInteger();
+
   /**
    * Runs the collection of a completed operation, and nothing else. One task per operation
    * that <b>finishes</b>, each of them brief: the {@code _Await} it makes returns without
@@ -175,9 +179,6 @@ final class Ffi {
    *
    * <p>Daemon threads: an unawaited operation must never keep the JVM alive.
    */
-  private static final java.util.concurrent.atomic.AtomicInteger COLLECTORS =
-      new java.util.concurrent.atomic.AtomicInteger();
-
   private static final java.util.concurrent.ExecutorService ASYNC =
       java.util.concurrent.Executors.newCachedThreadPool(
           r -> thread$(r, "collect-" + COLLECTORS.incrementAndGet()));
@@ -289,6 +290,9 @@ final class Ffi {
 
   //=== CALLBACKS ===
 
+  private static final java.util.concurrent.atomic.AtomicInteger ANSWERERS =
+      new java.util.concurrent.atomic.AtomicInteger();
+
   /**
    * The pool two-way callbacks run on — see {@code docs/guide/callbacks.md} §6.
    *
@@ -301,9 +305,6 @@ final class Ffi {
    * <p>Cached and unbounded, so no nesting depth defeats it. Daemon, so an unanswered callback
    * never holds the JVM open.
    */
-  private static final java.util.concurrent.atomic.AtomicInteger ANSWERERS =
-      new java.util.concurrent.atomic.AtomicInteger();
-
   private static final java.util.concurrent.ExecutorService ANSWERS =
       java.util.concurrent.Executors.newCachedThreadPool(
           r -> thread$(r, "answer-" + ANSWERERS.incrementAndGet()));
@@ -618,8 +619,11 @@ final class Ffi {
   static final MethodHandle JobQueue_Start$MH =
       downcall("JobQueue_Start", FunctionDescriptor.ofVoid(C_POINTER, C_SIZE_T, C_POINTER));
 
-  static final MethodHandle JobQueue_Stop$MH =
-      downcall("JobQueue_Stop", FunctionDescriptor.ofVoid());
+  static final MethodHandle JobQueue_Stop_Start$MH =
+      downcall("JobQueue_Stop_Start", FunctionDescriptor.of(C_LONG_LONG));
+
+  static final MethodHandle JobQueue_Stop_Await$MH =
+      downcall("JobQueue_Stop_Await", FunctionDescriptor.ofVoid(C_LONG_LONG));
 
   static final MethodHandle JobQueue_Push$MH =
       downcall("JobQueue_Push", FunctionDescriptor.of(C_POINTER, C_POINTER, C_SIZE_T, C_LONG_LONG, C_POINTER));
@@ -654,8 +658,11 @@ final class Ffi {
   static final MethodHandle JobQueue_Cancel$MH =
       downcall("JobQueue_Cancel", FunctionDescriptor.of(C_SHORT, C_POINTER));
 
-  static final MethodHandle JobQueue_Delete$MH =
-      downcall("JobQueue_Delete", FunctionDescriptor.of(C_SHORT, C_POINTER));
+  static final MethodHandle JobQueue_Delete_Start$MH =
+      downcall("JobQueue_Delete_Start", FunctionDescriptor.of(C_LONG_LONG, C_POINTER));
+
+  static final MethodHandle JobQueue_Delete_Await$MH =
+      downcall("JobQueue_Delete_Await", FunctionDescriptor.of(C_SHORT, C_LONG_LONG));
 
   static final MethodHandle JobQueue_Get$MH =
       downcall("JobQueue_Get", FunctionDescriptor.of(C_POINTER, C_POINTER, C_POINTER, C_POINTER));

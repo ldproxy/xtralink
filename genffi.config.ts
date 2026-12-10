@@ -24,6 +24,11 @@ export default {
 
   //schema: { label: "Example JSON Schema" },
 
+  ts: {
+    path: "ffi/node",
+    api: {},
+  },
+
   java: {
     path: "ffi/java/src/main/java",
     pkg: "de.ii.xtralink.jobs",
@@ -244,7 +249,7 @@ export namespace GenApi {
      */
     start: (cfg: GenModel.Config.QueueConfiguration) => void;
 
-    stop: () => void;
+    stop: () => Promise<void>;
 
     push: (
       job: GenModel.Config.JobConfiguration,
@@ -269,7 +274,7 @@ export namespace GenApi {
 
     cancel(id: string): boolean;
 
-    delete(id: string): boolean;
+    delete(id: string): Promise<boolean>;
 
     /**
      * @optional

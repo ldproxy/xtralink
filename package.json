@@ -5,6 +5,7 @@
     "genffi": "genffi"
   },
   "devDependencies": {
-    "genffi": "file:../../ws-ldproxy-master/genffi"
+    "genffi": "file:../../ws-ldproxy-master/genffi",
+    "koffi": "^3.5.0"
   }
 }

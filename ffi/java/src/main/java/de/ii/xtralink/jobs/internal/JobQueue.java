@@ -35,9 +35,23 @@ public final class JobQueue {
     }
   }
 
-  public static void stop() {
+  public static java.util.concurrent.CompletableFuture<Void> stop() {
+    final long future$;
+
     try {
-      Ffi.JobQueue_Stop$MH.invokeExact();
+      long ret$ = (long) Ffi.JobQueue_Stop_Start$MH.invokeExact();
+
+      future$ = ret$;
+    } catch (Throwable t) {
+      throw Ffi.rethrow(t);
+    }
+
+    return Ffi.pending$(future$, () -> { await$stop(future$); return null; });
+  }
+
+  private static void await$stop(long future$) {
+    try {
+      Ffi.JobQueue_Stop_Await$MH.invokeExact(future$);
     } catch (Throwable t) {
       throw Ffi.rethrow(t);
     }
@@ -184,9 +198,23 @@ public final class JobQueue {
     }
   }
 
-  public static boolean delete(String id) {
+  public static java.util.concurrent.CompletableFuture<Boolean> delete(String id) {
+    final long future$;
+
     try (Arena arena = Arena.ofConfined()) {
-      short ret$ = (short) Ffi.JobQueue_Delete$MH.invokeExact(Ffi.str(arena, id));
+      long ret$ = (long) Ffi.JobQueue_Delete_Start$MH.invokeExact(Ffi.str(arena, id));
+
+      future$ = ret$;
+    } catch (Throwable t) {
+      throw Ffi.rethrow(t);
+    }
+
+    return Ffi.pending$(future$, () -> await$delete(future$));
+  }
+
+  private static boolean await$delete(long future$) {
+    try {
+      short ret$ = (short) Ffi.JobQueue_Delete_Await$MH.invokeExact(future$);
 
       return ret$ == 1;
     } catch (Throwable t) {

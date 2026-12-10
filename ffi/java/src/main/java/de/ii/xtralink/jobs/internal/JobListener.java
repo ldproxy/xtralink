@@ -12,6 +12,9 @@ package de.ii.xtralink.jobs.internal;
  * <p>Calls arrive on a single daemon thread named {@code genffi-upcall}, so they are
  * delivered in the order the library made them and never overlap.
  *
+ * <p>Thread names start with {@code genffi} unless the host sets
+ * {@code -Dgenffi.threads.<lib>=prefix}.
+ *
  * <p>An exception thrown by a fire-and-forget method is caught and reported to
  * {@code System.err}; it cannot reach the library.
  *

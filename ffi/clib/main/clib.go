@@ -616,6 +616,10 @@ func JobProcessor_Process_Args(inv int64, partialJob **C.char, partialJob_length
 //export JobProcessor_Process_Return
 func JobProcessor_Process_Return(inv int64, value *C.char, value_length C.size_t, err *C.char) {
 	defer recoverExport("JobProcessor_Process_Return")
+	if err != nil {
+		returnCallback(inv, callbackAnswer{err: goError(err)})
+		return
+	}
 	value_value, value_err := model.UnmarshalJobResult(C.GoBytes(unsafe.Pointer(value), C.int(value_length)))
 	if value_err != nil {
 		returnCallback(inv, callbackAnswer{err: value_err})
@@ -640,10 +644,22 @@ func JobQueue_Start(cfg *C.char, cfg_length C.size_t, cerr **C.char) {
 	}
 }
 
-//export JobQueue_Stop
-func JobQueue_Stop() {
-	defer recoverExport("JobQueue_Stop")
-	jobQueue.Stop()
+//export JobQueue_Stop_Start
+func JobQueue_Stop_Start() int64 {
+	defer recoverExport("JobQueue_Stop_Start")
+	fut, future := newFuture()
+	go func(recv api.JobQueue) {
+		defer readyFuture(fut)
+		defer func() { recover() }()
+		recv.Stop()
+	}(jobQueue)
+	return future
+}
+
+//export JobQueue_Stop_Await
+func JobQueue_Stop_Await(future int64) {
+	defer recoverExport("JobQueue_Stop_Await")
+	takeFuture(future)
 }
 
 //export JobQueue_Push
@@ -756,10 +772,25 @@ func JobQueue_Cancel(id *C.char) C.short {
 	return CBool(jobQueue.Cancel(C.GoString(id)))
 }
 
-//export JobQueue_Delete
-func JobQueue_Delete(id *C.char) C.short {
-	defer recoverExport("JobQueue_Delete")
-	return CBool(jobQueue.Delete(C.GoString(id)))
+//export JobQueue_Delete_Start
+func JobQueue_Delete_Start(id *C.char) int64 {
+	defer recoverExport("JobQueue_Delete_Start")
+	fut, future := newFuture()
+	go func(recv api.JobQueue, id string) {
+		defer readyFuture(fut)
+		defer func() { recover() }()
+		result := recv.Delete(id)
+		fut.result = result
+	}(jobQueue, C.GoString(id))
+	return future
+}
+
+//export JobQueue_Delete_Await
+func JobQueue_Delete_Await(future int64) C.short {
+	defer recoverExport("JobQueue_Delete_Await")
+	fut := takeFuture(future)
+	result, _ := fut.result.(bool)
+	return CBool(result)
 }
 
 //export JobQueue_Get

@@ -16,10 +16,13 @@ package de.ii.xtralink.jobs.internal;
  * been called again, which is the one shape that cannot resolve.
  *
  * <p>Calls arrive on a daemon thread. Fire-and-forget ones are delivered in the order the
- * library made them, on {@code genffi-upcall}; a method that answers runs on
- * {@code genffi-answer} instead, so that a body which calls back into the library does not
- * block the thread that has to deliver the answer. Calling into the library from here is
+ * library made them, on {@code genffi-upcall}; a method that answers runs on a
+ * {@code genffi-answer-N} pool thread instead, so that a body which calls back into the
+ * library does not block the thread that has to deliver the answer. Calling into the library from here is
  * therefore safe, and is the reason for the second pool.
+ *
+ * <p>Thread names start with {@code genffi} unless the host sets
+ * {@code -Dgenffi.threads.<lib>=prefix}.
  *
  * <p>An exception thrown by a fire-and-forget method is caught and reported to
  * {@code System.err}; it cannot reach the library.
