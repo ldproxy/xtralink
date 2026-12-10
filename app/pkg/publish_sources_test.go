@@ -15,13 +15,18 @@ import (
 	rt "github.com/ldproxy/xtralink/lib/drivers/registrytest"
 )
 
+func publishedImage(t *testing.T, url, tag string) drivers.PublishedImage {
+	t.Helper()
+	published, err := drivers.NewOCIDriver(zerolog.Nop()).Published(drivers.Remote{URL: url}, tag)
+	if err != nil {
+		t.Fatalf("Published: %v", err)
+	}
+	return published
+}
+
 func publishedContentDigest(t *testing.T, url, tag string) string {
 	t.Helper()
-	d, err := drivers.NewOCIDriver(zerolog.Nop()).PublishedContentDigest(drivers.Remote{URL: url}, tag)
-	if err != nil {
-		t.Fatalf("PublishedContentDigest: %v", err)
-	}
-	return d.String()
+	return publishedImage(t, url, tag).ContentDigest.String()
 }
 
 func TestPublish_MergesSourcesWithPathAndInto(t *testing.T) {
@@ -236,17 +241,47 @@ publications:
 	if err := Publish(appCtx, PublishOptions{Tag: "2.0", AlsoTags: []string{"edge"}}); err != nil {
 		t.Fatalf("Publish --also-tag: %v", err)
 	}
-	if d, _ := registry.Resolve("x/pub", "edge"); d != main {
-		t.Error("--also-tag edge should tag the published index")
+	second, ok := registry.Resolve("x/pub", "2.0")
+	if !ok || second == main {
+		t.Error("--tag 2.0 should tag an index of its own: it records its version")
 	}
-	if d, _ := registry.Resolve("x/pub", "2.0"); d != main {
-		t.Error("--tag 2.0 should tag the published index")
+	if d, _ := registry.Resolve("x/pub", "edge"); d != second {
+		t.Error("--also-tag edge should tag the published index")
 	}
 	if registry.BlobUploads() != 3 {
 		t.Error("republishing the same content uploaded blobs again")
 	}
 	if !strings.Contains(log.String(), `"also_tags":["edge"]`) {
 		t.Errorf("--also-tag should replace the configured alsoTag list: %s", log)
+	}
+}
+
+func TestPublish_IndexRecordsTheMainTagAsItsVersion(t *testing.T) {
+	source := t.TempDir()
+	writeFiles(t, source, map[string]string{"a.yml": "a"})
+	registry := rt.New(t)
+	appCtx, _ := newAppContext(t, `
+packages:
+  - id: files
+    type: FS
+    url: `+source+`
+publications:
+  - id: pub
+    from: files
+    to: oci://`+registry.Host+`/x/pub
+    tag: "1.0"
+    alsoTag: [latest]
+`)
+	if err := Publish(appCtx, PublishOptions{}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if err := Publish(appCtx, PublishOptions{Tag: "1.1"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	for tag, want := range map[string]string{"1.0": "1.0", "1.1": "1.1", "latest": "1.1"} {
+		if got := publishedImage(t, "oci://"+registry.Host+"/x/pub", tag).Version; got != want {
+			t.Errorf("version recorded by the index under %s = %q, want %q", tag, got, want)
+		}
 	}
 }
 

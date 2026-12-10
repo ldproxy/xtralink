@@ -98,7 +98,7 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 
 	store := memory.New()
 	driver := NewOCIDriver(zerolog.Nop())
-	indexDesc, err := driver.pushArtifact(ctx, store, layer, []string{"1.0.0"})
+	indexDesc, err := driver.pushArtifact(ctx, store, layer, "1.0.0", nil)
 	if err != nil {
 		t.Fatalf("pushArtifact: %v", err)
 	}
@@ -112,6 +112,12 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 	fetchJSON(t, store, *indexDesc, &index)
 	if index.ArtifactType != xtrapkgMediaType || len(index.Manifests) != 2 {
 		t.Fatalf("unexpected index: %+v", index)
+	}
+	if version := index.Annotations[ocispec.AnnotationVersion]; version != "1.0.0" {
+		t.Errorf("index version annotation = %q, want the tag 1.0.0", version)
+	}
+	if index.Annotations[ContentDigestAnnotation] != layer.ContentDigest.String() {
+		t.Errorf("index content digest annotation = %q, want %s", index.Annotations[ContentDigestAnnotation], layer.ContentDigest)
 	}
 
 	for i, arch := range []string{"amd64", "arm64"} {

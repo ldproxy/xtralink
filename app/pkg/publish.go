@@ -162,11 +162,11 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 
 	if opts.SkipUnchanged || p.SkipUnchanged {
 		since := cmp.Or(opts.Since, p.Since, tag)
-		published, err := pusher.PublishedContentDigest(target, since)
+		published, err := pusher.Published(target, since)
 		if err != nil {
 			return err
 		}
-		if published == content.ContentDigest {
+		if published.ContentDigest == content.ContentDigest {
 			appCtx.Logger.Info().
 				Str("publication", p.Id).
 				Str("compared_with", p.To+":"+since).

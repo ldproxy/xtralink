@@ -19,10 +19,12 @@ type SyncDriver interface {
 type PushDriver interface {
 	// Push returns the digest of what it published.
 	Push(push PushRequest) (digest.Digest, error)
-	// PublishedContentDigest returns the content digest (s.
-	// Layer.ContentDigest) of what target holds under tag, or "" when it
-	// holds nothing there or nothing that records one.
-	PublishedContentDigest(target Remote, tag string) (digest.Digest, error)
+	// Published returns what the image target holds under tag records
+	// about itself, read in one go; the zero PublishedImage when it holds
+	// nothing there.
+	Published(target Remote, tag string) (PublishedImage, error)
+	// HasTag reports whether target holds anything under tag.
+	HasTag(target Remote, tag string) (bool, error)
 }
 
 // SyncBackDriver carries a local change (including deletions) back to the

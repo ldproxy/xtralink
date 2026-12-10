@@ -1,5 +1,7 @@
 package drivers
 
+import "github.com/opencontainers/go-digest"
+
 type Remote struct {
 	Type     string
 	ID       string
@@ -28,4 +30,13 @@ type PushRequest struct {
 	Tag     string
 	// AlsoTags are more tags for what is published, besides Tag.
 	AlsoTags []string
+}
+
+// PublishedImage is what a published image records about itself. A field
+// is empty where the image records nothing.
+type PublishedImage struct {
+	// ContentDigest is the Layer.ContentDigest it was built from.
+	ContentDigest digest.Digest
+	// Version is the tag it was published under.
+	Version string
 }

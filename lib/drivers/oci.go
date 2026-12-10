@@ -193,7 +193,7 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 		return "", err
 	}
 
-	index, err := d.pushArtifact(context.Background(), repo, push.Content, append([]string{tag}, push.AlsoTags...))
+	index, err := d.pushArtifact(context.Background(), repo, push.Content, tag, push.AlsoTags)
 	if err != nil {
 		return "", err
 	}
@@ -208,45 +208,68 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 	return index.Digest, nil
 }
 
-// PublishedContentDigest returns the content digest the index at
-// target:tag was published with - empty when there is no such tag, or the
-// index carries none.
-func (d *ociDriver) PublishedContentDigest(target Remote, tag string) (digest.Digest, error) {
-	repository, err := normalizeOCIRepository(target.URL)
+// Published returns what the index at target:tag records about itself:
+// the content digest and the version it was published with.
+func (d *ociDriver) Published(target Remote, tag string) (PublishedImage, error) {
+	repo, err := pushTargetRepository(target)
 	if err != nil {
-		return "", err
+		return PublishedImage{}, err
 	}
-	repo, err := remoteRepository(repository, target.User, target.Password)
-	if err != nil {
-		return "", err
-	}
-	return publishedContentDigest(context.Background(), repo, tag)
+	return published(context.Background(), repo, tag)
 }
 
-func publishedContentDigest(ctx context.Context, repo oras.ReadOnlyTarget, tag string) (digest.Digest, error) {
+func published(ctx context.Context, repo oras.ReadOnlyTarget, tag string) (PublishedImage, error) {
 	desc, err := repo.Resolve(ctx, tag)
 	if errors.Is(err, errdef.ErrNotFound) {
-		return "", nil
+		return PublishedImage{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("could not resolve tag %q: %w", tag, err)
+		return PublishedImage{}, fmt.Errorf("could not resolve tag %q: %w", tag, err)
 	}
 	raw, err := content.FetchAll(ctx, repo, desc)
 	if err != nil {
-		return "", fmt.Errorf("could not fetch the image tagged %q: %w", tag, err)
+		return PublishedImage{}, fmt.Errorf("could not fetch the image tagged %q: %w", tag, err)
 	}
 	var annotated struct {
 		Annotations map[string]string `json:"annotations"`
 	}
 	if err := json.Unmarshal(raw, &annotated); err != nil {
-		return "", fmt.Errorf("could not decode the image tagged %q: %w", tag, err)
+		return PublishedImage{}, fmt.Errorf("could not decode the image tagged %q: %w", tag, err)
 	}
-	return digest.Digest(annotated.Annotations[ContentDigestAnnotation]), nil
+	return PublishedImage{
+		ContentDigest: digest.Digest(annotated.Annotations[ContentDigestAnnotation]),
+		Version:       annotated.Annotations[ocispec.AnnotationVersion],
+	}, nil
 }
 
-// pushArtifact pushes layer once and tags the index over it with each of
-// tags - a tag only points at what was already pushed.
-func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *Layer, tags []string) (*ocispec.Descriptor, error) {
+// HasTag reports whether target:tag exists.
+func (d *ociDriver) HasTag(target Remote, tag string) (bool, error) {
+	repo, err := pushTargetRepository(target)
+	if err != nil {
+		return false, err
+	}
+	_, err = repo.Resolve(context.Background(), tag)
+	switch {
+	case errors.Is(err, errdef.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("could not resolve tag %q: %w", tag, err)
+	}
+	return true, nil
+}
+
+func pushTargetRepository(target Remote) (*remote.Repository, error) {
+	repository, err := normalizeOCIRepository(target.URL)
+	if err != nil {
+		return nil, err
+	}
+	return remoteRepository(repository, target.User, target.Password)
+}
+
+// pushArtifact pushes layer once and tags the index over it with tag and
+// each of alsoTags - a tag only points at what was already pushed. The
+// index records tag as its version.
+func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *Layer, tag string, alsoTags []string) (*ocispec.Descriptor, error) {
 	content, err := layer.open()
 	if err != nil {
 		return nil, err
@@ -266,7 +289,7 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *L
 		manifests = append(manifests, *manifest)
 	}
 
-	index, err := d.createIndex(manifests, xtrapkgMediaType, layer.ContentDigest)
+	index, err := d.createIndex(manifests, xtrapkgMediaType, layer.ContentDigest, tag)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create oci index: %w", err)
 	}
@@ -275,7 +298,7 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *L
 	}
 	d.logger.Debug().Str("indexDigest", index.Descriptor.Digest.String()).Msg("created index digest")
 
-	for _, tag := range tags {
+	for _, tag := range append([]string{tag}, alsoTags...) {
 		if err := repo.Tag(ctx, index.Descriptor, tag); err != nil {
 			return nil, fmt.Errorf("tag index as %q failed: %w", tag, err)
 		}
@@ -324,13 +347,16 @@ func pushIfMissing(ctx context.Context, repo oras.Target, desc ocispec.Descripto
 	return repo.Push(ctx, desc, content)
 }
 
-func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string, contentDigest digest.Digest) (*imagePart, error) {
+func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string, contentDigest digest.Digest, version string) (*imagePart, error) {
 	index := ocispec.Index{
 		Versioned:    specs.Versioned{SchemaVersion: 2},
 		MediaType:    ocispec.MediaTypeImageIndex,
 		ArtifactType: artifactType,
 		Manifests:    manifestDesc,
-		Annotations:  map[string]string{ContentDigestAnnotation: contentDigest.String()},
+		Annotations: map[string]string{
+			ContentDigestAnnotation:   contentDigest.String(),
+			ocispec.AnnotationVersion: version,
+		},
 	}
 
 	indexBytes, err := json.Marshal(index)
