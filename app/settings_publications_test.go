@@ -211,8 +211,8 @@ publications:
 	if len(bplan.Sources) != 1 || bplan.Sources[0].From != "configs" || bplan.Tag != "1.4.0" || !bplan.GitTag || bplan.Sources[0].Exclude[0] != "**/*.md" {
 		t.Errorf("bplan = %+v", bplan)
 	}
-	if other, _ := settings.GetPublication("other"); other.Tag != "latest" {
-		t.Errorf("default tag = %q, want latest", other.Tag)
+	if other, _ := settings.GetPublication("other"); other.Tag != "" {
+		t.Errorf("tag without a configured one = %q, want none: it has to come from --tag", other.Tag)
 	}
 	if p, _ := settings.GetPackage("configs"); p.Include[0] != "**/*.yml" {
 		t.Errorf("package filter = %+v", p.Include)
@@ -267,13 +267,13 @@ publications:
     tag: latest
     gitTag: true
 `, `"latest"`},
-		"gitTag with default latest": {packages + `
+		"since without skipUnchanged": {packages + `
 publications:
   - id: a
     from: configs
     to: oci://ghcr.io/x/a
-    gitTag: true
-`, `"latest"`},
+    since: latest
+`, "since only applies with skipUnchanged"},
 		"missing to": {packages + `
 publications:
   - id: a

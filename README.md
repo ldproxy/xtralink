@@ -51,8 +51,10 @@ packages: # sources only
 publications:
   - id: "..." # unique, also among package ids
     to: "..." # OCI repository, e.g. oci://ghcr.io/my-org/bplan
-    tag: "..." # optional (default: latest)
+    tag: "..." # optional; without it, publish needs --tag
     alsoTag: ["..."] # optional, more tags for the same image
+    skipUnchanged: true # optional, like --skip-unchanged
+    since: "..." # optional, like --since (needs skipUnchanged)
     gitTag: true # optional, needs at least one GIT source
     # either one package ...
     from: "..." # id of a package
@@ -340,6 +342,25 @@ A release that is only published when something changed:
 ```bash
 xtralink publish xs-nav-wfs --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
 ```
+
+The same, with everything but the version configured. Leaving out `tag` makes `--tag` required, so
+a release can't go out under a forgotten default:
+
+```yaml
+publications:
+  - id: xs-nav-wfs
+    # ...
+    alsoTag: [latest]
+    skipUnchanged: true
+    since: latest
+```
+
+```bash
+xtralink publish xs-nav-wfs --tag v1.3.0
+```
+
+`--skip-unchanged` adds to a configured `skipUnchanged` but can't turn it off; `--since` replaces
+the configured `since`.
 
 A hotfix of an older line must not pass `--also-tag latest`: `latest` would move back to the older line.
 

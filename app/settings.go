@@ -115,10 +115,15 @@ type Publication struct {
 	// earlier one's at the same path.
 	Sources []PublicationSource `yaml:"sources,omitempty"`
 	// To is the OCI repository the image is pushed to.
-	To  string `yaml:"to"`
+	To string `yaml:"to"`
+	// Tag has no default: without it, publish needs --tag.
 	Tag string `yaml:"tag,omitempty"`
 	// AlsoTag are more tags for the pushed image, besides Tag.
 	AlsoTag []string `yaml:"alsoTag,omitempty"`
+	// SkipUnchanged pushes nothing when the content equals what the image
+	// under Since (default: Tag) was published with, like --skip-unchanged.
+	SkipUnchanged bool   `yaml:"skipUnchanged,omitempty"`
+	Since         string `yaml:"since,omitempty"`
 	// GitTag also tags the published commit of every GIT source as
 	// "<Id>/<Tag>" (s. drivers.GitTag).
 	GitTag bool `yaml:"gitTag,omitempty"`
@@ -591,9 +596,7 @@ func validateAndNormalizePublications(settings *Settings) error {
 		p.Id = strings.TrimSpace(p.Id)
 		p.To = strings.TrimSpace(p.To)
 		p.Tag = strings.TrimSpace(p.Tag)
-		if p.Tag == "" {
-			p.Tag = "latest"
-		}
+		p.Since = strings.TrimSpace(p.Since)
 
 		if p.Id == "" {
 			return fmt.Errorf("publications[%d].id is required", i)
@@ -617,8 +620,18 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 	if p.To == "" {
 		return errors.New("to is required")
 	}
-	if err := CheckImageTag(p.Tag); err != nil {
-		return fmt.Errorf("tag: %w", err)
+	if p.Tag != "" {
+		if err := CheckImageTag(p.Tag); err != nil {
+			return fmt.Errorf("tag: %w", err)
+		}
+	}
+	if p.Since != "" {
+		if !p.SkipUnchanged {
+			return errors.New("since only applies with skipUnchanged")
+		}
+		if err := CheckImageTag(p.Since); err != nil {
+			return fmt.Errorf("since: %w", err)
+		}
 	}
 	for j := range p.AlsoTag {
 		p.AlsoTag[j] = strings.TrimSpace(p.AlsoTag[j])

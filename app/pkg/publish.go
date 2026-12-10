@@ -23,10 +23,11 @@ type PublishOptions struct {
 	// NoSync publishes the existing local mirrors without pulling them.
 	NoSync bool
 	// SkipUnchanged pushes nothing for a publication whose content equals
-	// what its image under Since was published with.
+	// what its image under Since was published with. It adds to a
+	// publication's configured skipUnchanged, it cannot turn it off.
 	SkipUnchanged bool
-	// Since is the tag SkipUnchanged compares with; empty means the tag
-	// being published.
+	// Since replaces the configured since: the tag SkipUnchanged compares
+	// with. Empty for both means the tag being published.
 	Since string
 }
 
@@ -34,9 +35,6 @@ type PublishOptions struct {
 // opts.NoSync, the packages they are published from are pulled first,
 // each once, however many publications and sources share it.
 func Publish(appCtx *app.AppContext, opts PublishOptions) error {
-	if opts.Since != "" && !opts.SkipUnchanged {
-		return errors.New("--since only applies with --skip-unchanged")
-	}
 	if err := normalizeTags(&opts); err != nil {
 		return err
 	}
@@ -44,13 +42,9 @@ func Publish(appCtx *app.AppContext, opts PublishOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.Tag != "" {
-		for _, p := range publications {
-			if p.GitTag {
-				if err := app.CheckGitTaggable(opts.Tag); err != nil {
-					return fmt.Errorf("--tag: publication %q: %w", p.Id, err)
-				}
-			}
+	for _, p := range publications {
+		if err := checkOptionsFor(p, opts); err != nil {
+			return fmt.Errorf("publication %q: %w", p.Id, err)
 		}
 	}
 
@@ -91,6 +85,24 @@ func normalizeTags(opts *PublishOptions) error {
 		}
 	}
 	opts.AlsoTags = alsoTags
+	return nil
+}
+
+// checkOptionsFor refuses, before anything is pulled or pushed, what
+// publishing p with opts could not do.
+func checkOptionsFor(p app.Publication, opts PublishOptions) error {
+	tag := cmp.Or(opts.Tag, p.Tag)
+	if tag == "" {
+		return errors.New("no tag: set tag in the config or pass --tag")
+	}
+	if opts.Since != "" && !opts.SkipUnchanged && !p.SkipUnchanged {
+		return errors.New("--since only applies with --skip-unchanged")
+	}
+	if p.GitTag && opts.Tag != "" {
+		if err := app.CheckGitTaggable(opts.Tag); err != nil {
+			return fmt.Errorf("--tag: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -148,8 +160,8 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	user, password := appCtx.Settings.CredentialFor(p.To)
 	target := drivers.Remote{URL: p.To, User: user, Password: password}
 
-	if opts.SkipUnchanged {
-		since := cmp.Or(opts.Since, tag)
+	if opts.SkipUnchanged || p.SkipUnchanged {
+		since := cmp.Or(opts.Since, p.Since, tag)
 		published, err := pusher.PublishedContentDigest(target, since)
 		if err != nil {
 			return err

@@ -91,7 +91,7 @@ publications:
         exclude: ["**/*.md"]
     to: oci://`+registry.Host+`/x/long
 `)
-	if err := Publish(appCtx, PublishOptions{}); err != nil {
+	if err := Publish(appCtx, PublishOptions{Tag: "latest"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	short := publishedContentDigest(t, "oci://"+registry.Host+"/x/short", "latest")
@@ -130,7 +130,7 @@ publications:
       - from: b
       - from: a
 `)
-	if err := Publish(appCtx, PublishOptions{}); err != nil {
+	if err := Publish(appCtx, PublishOptions{Tag: "latest"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if pulls := strings.Count(log.String(), `"message":"processing remote"`); pulls != 2 {
@@ -492,7 +492,7 @@ publications:
     from: files
     to: oci://127.0.0.1:1/x/pub
 `)
-	err := Publish(appCtx, PublishOptions{Since: "latest", NoSync: true})
+	err := Publish(appCtx, PublishOptions{Tag: "latest", Since: "latest", NoSync: true})
 	if err == nil || !strings.Contains(err.Error(), "--skip-unchanged") {
 		t.Errorf("expected --since alone to be refused, got %v", err)
 	}
@@ -505,4 +505,49 @@ func mustPackage(t *testing.T, appCtx *app.AppContext, id string) *app.Package {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// The release setup: no tag in the config, so every run names one, and
+// skipUnchanged against latest configured instead of passed each time.
+func TestPublish_ConfiguredSkipUnchangedWithoutTag(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit(map[string]string{"a.yml": "a"})
+	registry := rt.New(t)
+	f := skipFixture{repo: repo, registry: registry}
+	appCtx, _ := newAppContext(t, `
+packages:
+  - id: configs
+    type: GIT
+    url: `+repo.URL+`
+publications:
+  - id: pub
+    from: configs
+    to: oci://`+registry.Host+`/x/pub
+    alsoTag: [latest]
+    skipUnchanged: true
+    since: latest
+`)
+
+	if err := Publish(appCtx, PublishOptions{}); err == nil || !strings.Contains(err.Error(), "no tag") {
+		t.Fatalf("publishing without any tag should be refused, got %v", err)
+	}
+	if registry.ManifestUploads()+registry.BlobUploads() != 0 {
+		t.Fatal("a refused publish pushed something")
+	}
+
+	if !f.publishTraffic(t, appCtx, PublishOptions{Tag: "1.0"}) {
+		t.Fatal("the first release was not pushed")
+	}
+	if f.publishTraffic(t, appCtx, PublishOptions{Tag: "1.1"}) {
+		t.Error("unchanged content was pushed although skipUnchanged is configured")
+	}
+	if _, ok := registry.Resolve("x/pub", "1.1"); ok {
+		t.Error("tag 1.1 was set for unchanged content")
+	}
+
+	repo.Commit(map[string]string{"a.yml": "changed"})
+	appCtx.Drivers = drivers.NewFactory()
+	if !f.publishTraffic(t, appCtx, PublishOptions{Tag: "1.1", Since: "1.0"}) {
+		t.Error("changed content was not pushed; --since should work with a configured skipUnchanged")
+	}
 }

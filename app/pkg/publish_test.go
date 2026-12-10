@@ -179,7 +179,7 @@ publications:
 `
 
 	appCtx, log := newAppContext(t, config)
-	if err := Publish(appCtx, PublishOptions{}); err != nil {
+	if err := Publish(appCtx, PublishOptions{Tag: "latest"}); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
 	if pulls := strings.Count(log.String(), `"message":"processing remote"`); pulls != 1 {
@@ -190,7 +190,7 @@ publications:
 	}
 
 	log.Reset()
-	if err := Publish(appCtx, PublishOptions{NoSync: true}); err != nil {
+	if err := Publish(appCtx, PublishOptions{Tag: "latest", NoSync: true}); err != nil {
 		t.Fatalf("Publish --no-sync: %v", err)
 	}
 	if strings.Contains(log.String(), `"message":"processing remote"`) {
@@ -209,7 +209,7 @@ publications:
     from: files
     to: oci://127.0.0.1:1/x/files
 `)
-	err := Publish(appCtx, PublishOptions{Id: "pub", NoSync: true})
+	err := Publish(appCtx, PublishOptions{Id: "pub", Tag: "latest", NoSync: true})
 	if err == nil || !strings.Contains(err.Error(), "no local mirror") {
 		t.Errorf("expected a missing-mirror error, got %v", err)
 	}
