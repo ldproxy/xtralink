@@ -30,6 +30,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -257,6 +258,11 @@ func (d *ociDriver) Tags(target Remote) ([]string, error) {
 		return nil, err
 	}
 	tags, err := registry.Tags(context.Background(), repo)
+	var response *errcode.ErrorResponse
+	if errors.As(err, &response) && response.StatusCode == http.StatusNotFound {
+		d.logger.Info().Str("repository", target.URL).Msg("repository does not exist yet, it is created by the first push")
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not list the tags of %s: %w", target.URL, err)
 	}

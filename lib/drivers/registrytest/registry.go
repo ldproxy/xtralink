@@ -248,6 +248,13 @@ func (r *registry) listTags(w http.ResponseWriter, repository string) {
 		}
 	}
 	sort.Strings(tags)
+	if len(tags) == 0 {
+		// As distribution does: a repository exists only once something is tagged in it.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"code": "NAME_UNKNOWN", "message": "repository name not known to registry"}}})
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"name": repository, "tags": tags})
 

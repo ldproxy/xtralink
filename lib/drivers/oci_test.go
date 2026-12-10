@@ -205,6 +205,15 @@ func TestOCITags(t *testing.T) {
 	}
 }
 
+func TestOCITags_RepositoryNotCreatedYet(t *testing.T) {
+	registry := registrytest.New(t)
+
+	tags, err := NewOCIDriver(zerolog.Nop()).Tags(Remote{URL: "oci://" + registry.Host + "/x/new"})
+	if err != nil || len(tags) != 0 {
+		t.Errorf("Tags = %v, %v; want none and no error", tags, err)
+	}
+}
+
 func TestSpeaksHTTPS(t *testing.T) {
 	if !speaksHTTPS(loopbackTransport(), registrytest.StartTLS(t)) {
 		t.Error("an HTTPS registry should be spoken to over HTTPS")
