@@ -1,0 +1,264 @@
+package app
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestCredentialFor(t *testing.T) {
+	s := &Settings{Credentials: []Credential{
+		{Match: "ghcr.io/my-org", User: "org", Password: "org-pw"},
+		{Match: "ghcr.io/my-org/team", User: "team", Password: "team-pw"},
+		{Match: "https://GitHub.com/my-org", User: "gh", Password: "gh-pw"},
+	}}
+
+	cases := []struct {
+		url, wantUser string
+	}{
+		{"oci://ghcr.io/my-org/image", "org"},
+		{"oci://ghcr.io/my-org/team/image", "team"},  // longest match wins
+		{"oci://ghcr.io/my-org-other/image", ""},     // segment boundary
+		{"ghcr.io/my-org", "org"},                    // exact, no scheme
+		{"https://github.com/my-org/repo.git", "gh"}, // scheme ignored, host case-insensitive
+		{"oci://docker.io/library/x", ""},
+	}
+	for _, c := range cases {
+		if user, _ := s.CredentialFor(c.url); user != c.wantUser {
+			t.Errorf("CredentialFor(%q) user = %q, want %q", c.url, user, c.wantUser)
+		}
+	}
+}
+
+func TestLoadSettings_PackageCredentialsFromCredentialsList(t *testing.T) {
+	path := writeConfig(t, `
+credentials:
+  - match: github.com/my-org
+    user: shared
+    password: shared-pw
+packages:
+  - id: matched
+    type: GIT
+    url: https://github.com/my-org/a.git
+  - id: explicit
+    type: GIT
+    url: https://github.com/my-org/b.git
+    user: own
+    password: own-pw
+  - id: unmatched
+    type: GIT
+    url: https://github.com/other/c.git
+`)
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+
+	want := map[string][2]string{
+		"matched":   {"shared", "shared-pw"},
+		"explicit":  {"own", "own-pw"},
+		"unmatched": {"", ""},
+	}
+	for id, creds := range want {
+		p, _ := settings.GetPackage(id)
+		if p.User != creds[0] || p.Password != creds[1] {
+			t.Errorf("%s: got %q/%q, want %q/%q", id, p.User, p.Password, creds[0], creds[1])
+		}
+	}
+}
+
+// USER_<ID>/PASSWORD_<ID> are gone: only credentials and ${VAR} remain.
+func TestLoadSettings_IgnoresUserIdEnvVariables(t *testing.T) {
+	t.Setenv("USER_FOO", "u")
+	t.Setenv("PASSWORD_FOO", "p")
+	settings, err := LoadSettings(writeConfig(t, minimalPackage))
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if p := settings.Packages[0]; p.User != "" || p.Password != "" {
+		t.Errorf("got %q/%q, want no credentials", p.User, p.Password)
+	}
+}
+
+func TestLoadSettings_ExpandsEnvVariables(t *testing.T) {
+	t.Setenv("XL_TEST_USER", "alice")
+	t.Setenv("XL_TEST_HOST", "ghcr.io")
+	t.Setenv("XL_TEST_MAX", "4")
+	path := writeConfig(t, `
+settings:
+  maxConcurrent: ${XL_TEST_MAX}
+credentials:
+  - match: ${XL_TEST_HOST}/org
+    user: ${XL_TEST_USER}
+    password: pa$$word-${XL_TEST_USER}
+packages:
+  - id: foo
+    type: GIT
+    url: https://example.com/foo.git
+workflows:
+  - id: wf
+    steps:
+      - action: pkg:find_any
+        pkg: ${parameters.pkg}
+`)
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+
+	c := settings.Credentials[0]
+	if c.Match != "ghcr.io/org" || c.User != "alice" || c.Password != "pa$word-alice" {
+		t.Errorf("credentials = %+v", c)
+	}
+	if settings.General.MaxConcurrent != 4 {
+		t.Errorf("maxConcurrent = %d, want 4", settings.General.MaxConcurrent)
+	}
+	if got := settings.Workflows[0].Steps[0].Params["pkg"]; got != "${parameters.pkg}" {
+		t.Errorf("workflow template = %v, want it left for the workflow engine", got)
+	}
+}
+
+func TestLoadSettings_UnsetEnvVariableIsError(t *testing.T) {
+	path := writeConfig(t, `
+packages:
+  - id: foo
+    type: GIT
+    url: https://example.com/foo.git
+    password: ${XL_TEST_SURELY_UNSET}
+`)
+	_, err := LoadSettings(path)
+	if err == nil {
+		t.Fatal("expected an error for an unset variable")
+	}
+	for _, want := range []string{"XL_TEST_SURELY_UNSET", "packages[0].password"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should name %q", err.Error(), want)
+		}
+	}
+}
+
+func TestLoadSettings_Publications(t *testing.T) {
+	path := writeConfig(t, `
+packages:
+  - id: configs
+    type: GIT
+    url: https://github.com/my-org/configs.git
+    include: ["**/*.yml"]
+publications:
+  - id: bplan
+    from: configs
+    include: ["bplan/**"]
+    exclude: ["**/*.md"]
+    to: oci://ghcr.io/my-org/bplan
+    tag: 1.4.0
+    gitTag: true
+  - id: other
+    from: configs
+    to: oci://ghcr.io/my-org/other
+`)
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+
+	bplan, _ := settings.GetPublication("bplan")
+	if bplan.From != "configs" || bplan.Tag != "1.4.0" || !bplan.GitTag || bplan.Exclude[0] != "**/*.md" {
+		t.Errorf("bplan = %+v", bplan)
+	}
+	if other, _ := settings.GetPublication("other"); other.Tag != "latest" {
+		t.Errorf("default tag = %q, want latest", other.Tag)
+	}
+	if p, _ := settings.GetPackage("configs"); p.Include[0] != "**/*.yml" {
+		t.Errorf("package filter = %+v", p.Include)
+	}
+}
+
+func TestLoadSettings_RejectsInvalidPublications(t *testing.T) {
+	const packages = `
+packages:
+  - id: configs
+    type: GIT
+    url: https://github.com/my-org/configs.git
+  - id: files
+    type: FS
+    url: /tmp/files
+`
+	cases := map[string]struct{ config, wantErr string }{
+		"unknown from": {packages + `
+publications:
+  - id: a
+    from: nope
+    to: oci://ghcr.io/x/a
+`, `"nope" not found`},
+		"duplicate publication id": {packages + `
+publications:
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/a
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/b
+`, "duplicate publication id"},
+		"publication id of a package": {packages + `
+publications:
+  - id: files
+    from: configs
+    to: oci://ghcr.io/x/a
+`, "already the id of a package"},
+		"gitTag on a non-GIT package": {packages + `
+publications:
+  - id: a
+    from: files
+    to: oci://ghcr.io/x/a
+    tag: "1.0"
+    gitTag: true
+`, "requires a GIT package"},
+		"gitTag with explicit latest": {packages + `
+publications:
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/a
+    tag: latest
+    gitTag: true
+`, `"latest"`},
+		"gitTag with default latest": {packages + `
+publications:
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/a
+    gitTag: true
+`, `"latest"`},
+		"missing to": {packages + `
+publications:
+  - id: a
+    from: configs
+`, "to is required"},
+		"invalid glob": {packages + `
+publications:
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/a
+    include: ["a/[b"]
+`, "invalid glob"},
+		"duplicate package id": {packages + `
+  - id: files
+    type: FS
+    url: /tmp/other
+`, "duplicate package id"},
+		"credentials without match": {packages + `
+credentials:
+  - user: u
+`, "match is required"},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadSettings(writeConfig(t, c.config))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("error %q should contain %q", err.Error(), c.wantErr)
+			}
+		})
+	}
+}

@@ -7,22 +7,23 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/ldproxy/xtralink/lib/drivers"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
-
-var nonAlphanumeric = regexp.MustCompile(`[^A-Z0-9]`)
 
 // ManifestDir is the directory below TargetDir that holds a manifest per
 // package, recording the content of its local mirror (s. drivers.Manifest).
 const ManifestDir = ".xtralink/manifests"
 
 type Settings struct {
+	Credentials    []Credential         `yaml:"credentials,omitempty"`
 	Packages       []Package            `yaml:"packages"`
+	Publications   []Publication        `yaml:"publications,omitempty"`
 	Workflows      []workflows.Workflow `yaml:"workflows,omitempty"`
 	General        GeneralConfig        `yaml:"settings,omitempty"`
 	JobDefinitions []JobDefinition      `yaml:"jobs,omitempty"`
@@ -65,6 +66,14 @@ type RPCConfig struct {
 
 func (c RPCConfig) IsClient() bool { return c.URL != "" }
 
+// Credential is the login for every URL that Match is a prefix of (s.
+// Settings.CredentialFor).
+type Credential struct {
+	Match    string `yaml:"match"`
+	User     string `yaml:"user,omitempty"`
+	Password string `yaml:"password,omitempty"`
+}
+
 type Package struct {
 	Type      string `yaml:"type"`
 	Id        string `yaml:"id"`
@@ -74,12 +83,94 @@ type Package struct {
 	Password  string `yaml:"password,omitempty"`
 	Path      string `yaml:"path,omitempty"`
 	LocalPath string `yaml:"localPath,omitempty"`
+	// Include and Exclude restrict what lands in the local mirror (s.
+	// drivers.Filter).
+	Include []string `yaml:"include,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
 
 	ResolvedLocalPath string `yaml:"-"`
 	// ResolvedManifestPath is where the content of the local mirror is
 	// recorded after each pull and push, outside the mirror itself (s.
 	// drivers.Manifest).
 	ResolvedManifestPath string `yaml:"-"`
+}
+
+func (p Package) Filter() drivers.Filter {
+	return drivers.Filter{Include: p.Include, Exclude: p.Exclude}
+}
+
+// Publication publishes part of a package's local mirror as an OCI image.
+type Publication struct {
+	Id string `yaml:"id"`
+	// From is the id of the package whose mirror is published.
+	From string `yaml:"from"`
+	// To is the OCI repository the image is pushed to.
+	To  string `yaml:"to"`
+	Tag string `yaml:"tag,omitempty"`
+	// Include and Exclude select the files that go into the image, relative
+	// to the mirror (s. drivers.Filter).
+	Include []string `yaml:"include,omitempty"`
+	Exclude []string `yaml:"exclude,omitempty"`
+	// GitTag also tags the published commit of a GIT package as
+	// "<Id>/<Tag>" (s. drivers.GitTag).
+	GitTag bool `yaml:"gitTag,omitempty"`
+}
+
+func (p Publication) Filter() drivers.Filter {
+	return drivers.Filter{Include: p.Include, Exclude: p.Exclude}
+}
+
+// GitTagName is the git tag a publication with GitTag creates for tag.
+func (p Publication) GitTagName(tag string) string {
+	return p.Id + "/" + tag
+}
+
+func (s *Settings) GetPublication(id string) (*Publication, error) {
+	for i := range s.Publications {
+		if s.Publications[i].Id == id {
+			return &s.Publications[i], nil
+		}
+	}
+	return nil, fmt.Errorf("publication with id %q not found", id)
+}
+
+// CredentialFor returns the user and password of the credentials entry
+// whose match is the longest prefix of url, comparing host and whole path
+// segments and ignoring the scheme - so "ghcr.io/org" matches
+// "oci://ghcr.io/org/image" but not "ghcr.io/org-other/image". Without a
+// match both are empty.
+func (s *Settings) CredentialFor(url string) (user, password string) {
+	target := urlSegments(url)
+	longest := 0
+	for _, c := range s.Credentials {
+		match := urlSegments(c.Match)
+		if len(match) > longest && hasSegmentPrefix(target, match) {
+			longest = len(match)
+			user, password = c.User, c.Password
+		}
+	}
+	return user, password
+}
+
+func urlSegments(url string) []string {
+	rest := strings.TrimSpace(url)
+	if _, afterScheme, found := strings.Cut(rest, "://"); found {
+		rest = afterScheme
+	}
+	var segments []string
+	for _, segment := range strings.Split(rest, "/") {
+		if segment != "" {
+			segments = append(segments, segment)
+		}
+	}
+	if len(segments) > 0 {
+		segments[0] = strings.ToLower(segments[0])
+	}
+	return segments
+}
+
+func hasSegmentPrefix(segments, prefix []string) bool {
+	return len(prefix) <= len(segments) && slices.Equal(segments[:len(prefix)], prefix)
 }
 
 func (s *Settings) HasPackage(id string) bool {
@@ -128,6 +219,11 @@ func LoadSettings(path string) (*Settings, error) {
 		return nil, fmt.Errorf("could not read config (%s): %w", path, err)
 	}
 
+	raw, err = withEnvExpanded(raw)
+	if err != nil {
+		return nil, err
+	}
+
 	// KnownFields makes an unrecognized key an error rather than something
 	// silently ignored: a misspelled or renamed setting should say so at
 	// load, not go quietly missing and surface much later as behaviour
@@ -152,6 +248,24 @@ func LoadSettings(path string) (*Settings, error) {
 	return &settings, nil
 }
 
+// withEnvExpanded returns the config with its ${VAR} references expanded
+// (s. expandEnv). Expansion works on the parsed tree, which then goes back
+// to YAML: strict decoding (KnownFields) is only available when decoding
+// bytes, not a tree.
+func withEnvExpanded(raw []byte) ([]byte, error) {
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("could not parse yaml: %w", err)
+	}
+	if root.Kind == 0 {
+		return raw, nil
+	}
+	if err := expandEnv(&root); err != nil {
+		return nil, fmt.Errorf("could not load config: %w", err)
+	}
+	return yaml.Marshal(&root)
+}
+
 func validateAndNormalize(settings *Settings) error {
 	if settings == nil {
 		return errors.New("settings is nil")
@@ -166,6 +280,11 @@ func validateAndNormalize(settings *Settings) error {
 		settings.General.TargetDir = "."
 	}
 
+	if err := validateCredentials(settings.Credentials); err != nil {
+		return err
+	}
+
+	seenPackageIds := map[string]bool{}
 	for i := range settings.Packages {
 		r := &settings.Packages[i]
 
@@ -193,23 +312,31 @@ func validateAndNormalize(settings *Settings) error {
 		if r.Id == "" {
 			return fmt.Errorf("packages[%d].id is required", i)
 		}
+		if seenPackageIds[r.Id] {
+			return fmt.Errorf("packages[%d]: duplicate package id %q", i, r.Id)
+		}
+		seenPackageIds[r.Id] = true
 		if r.LocalPath == "" {
 			r.LocalPath = r.Id
+		}
+		if err := r.Filter().Validate(); err != nil {
+			return fmt.Errorf("packages[%d] (%s): %w", i, r.Id, err)
 		}
 
 		if r.Type == "GIT" && r.Tag == "" {
 			r.Tag = "main"
 		}
 
-		if r.User == "" {
-			r.User = envByRemoteID(r.Id, "user")
-		}
-		if r.Password == "" {
-			r.Password = envByRemoteID(r.Id, "password")
+		if r.User == "" && r.Password == "" {
+			r.User, r.Password = settings.CredentialFor(r.URL)
 		}
 
 		r.ResolvedLocalPath = filepath.Join(settings.General.TargetDir, r.LocalPath)
 		r.ResolvedManifestPath = filepath.Join(settings.General.TargetDir, ManifestDir, r.Id+".json")
+	}
+
+	if err := validateAndNormalizePublications(settings); err != nil {
+		return err
 	}
 
 	if err := validateWorkflows(settings.Workflows); err != nil {
@@ -355,12 +482,69 @@ func validateStepIds(wf workflows.Workflow, wi int, label string, steps []workfl
 	return nil
 }
 
-func envByRemoteID(remoteID, base string) string {
-	id := strings.ToUpper(strings.TrimSpace(remoteID))
-	b := strings.ToUpper(strings.TrimSpace(base))
-	if id == "" || b == "" {
-		return ""
+func validateCredentials(credentials []Credential) error {
+	for i := range credentials {
+		c := &credentials[i]
+		c.Match = strings.TrimSpace(c.Match)
+		if c.Match == "" {
+			return fmt.Errorf("credentials[%d].match is required", i)
+		}
 	}
-	id = nonAlphanumeric.ReplaceAllString(id, "_")
-	return strings.TrimSpace(os.Getenv(b + "_" + id))
+	return nil
+}
+
+func validateAndNormalizePublications(settings *Settings) error {
+	seenIds := map[string]bool{}
+
+	for i := range settings.Publications {
+		p := &settings.Publications[i]
+		p.Id = strings.TrimSpace(p.Id)
+		p.From = strings.TrimSpace(p.From)
+		p.To = strings.TrimSpace(p.To)
+		p.Tag = strings.TrimSpace(p.Tag)
+		if p.Tag == "" {
+			p.Tag = "latest"
+		}
+
+		if p.Id == "" {
+			return fmt.Errorf("publications[%d].id is required", i)
+		}
+		if seenIds[p.Id] {
+			return fmt.Errorf("publications[%d]: duplicate publication id %q", i, p.Id)
+		}
+		if settings.HasPackage(p.Id) {
+			return fmt.Errorf("publications[%d]: id %q is already the id of a package", i, p.Id)
+		}
+		seenIds[p.Id] = true
+
+		if p.To == "" {
+			return fmt.Errorf("publications[%d] (%s): to is required", i, p.Id)
+		}
+		if err := p.Filter().Validate(); err != nil {
+			return fmt.Errorf("publications[%d] (%s): %w", i, p.Id, err)
+		}
+
+		source, err := settings.GetPackage(p.From)
+		if err != nil {
+			return fmt.Errorf("publications[%d] (%s): from: %w", i, p.Id, err)
+		}
+		if p.GitTag {
+			if source.Type != "GIT" {
+				return fmt.Errorf("publications[%d] (%s): gitTag requires a GIT package, but %q is %s", i, p.Id, source.Id, source.Type)
+			}
+			if err := CheckGitTaggable(p.Tag); err != nil {
+				return fmt.Errorf("publications[%d] (%s): %w", i, p.Id, err)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckGitTaggable refuses tags that move: a git tag is set once and never
+// moved, so it cannot follow one like "latest".
+func CheckGitTaggable(tag string) error {
+	if tag == "latest" {
+		return fmt.Errorf("gitTag cannot tag %q: it moves with every publish, a git tag never does", tag)
+	}
+	return nil
 }
