@@ -91,7 +91,7 @@ func writeTar(tw *tar.Writer, root string, filter Filter) error {
 			}
 			return nil
 		}
-		if !entry.Type().IsRegular() {
+		if !entry.Type().IsRegular() && entry.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
 		rel, err := filepath.Rel(root, file)
@@ -102,16 +102,28 @@ func writeTar(tw *tar.Writer, root string, filter Filter) error {
 		if !filter.Matches(rel) {
 			return nil
 		}
-		return writeTarFile(tw, file, rel)
+		return writeTarEntry(tw, file, rel)
 	})
 }
 
-func writeTarFile(tw *tar.Writer, file, name string) error {
-	info, err := os.Stat(file)
+// writeTarEntry packs a regular file or a symlink; a symlink is packed as
+// one, never followed.
+func writeTarEntry(tw *tar.Writer, file, name string) error {
+	info, err := os.Lstat(file)
 	if err != nil {
 		return err
 	}
-	header, err := tar.FileInfoHeader(info, "")
+	var linkTarget string
+	if info.Mode()&fs.ModeSymlink != 0 {
+		if linkTarget, err = os.Readlink(file); err != nil {
+			return err
+		}
+		if !symlinkStaysInside(name, linkTarget) {
+			return fmt.Errorf("symlink %s points outside the published content: %s", name, linkTarget)
+		}
+	}
+
+	header, err := tar.FileInfoHeader(info, linkTarget)
 	if err != nil {
 		return err
 	}
@@ -120,6 +132,9 @@ func writeTarFile(tw *tar.Writer, file, name string) error {
 	header.Uname, header.Gname = "", ""
 	if err := tw.WriteHeader(header); err != nil {
 		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
 	}
 
 	in, err := os.Open(file)
@@ -131,9 +146,21 @@ func writeTarFile(tw *tar.Writer, file, name string) error {
 	return err
 }
 
-// extractTarGzip unpacks a gzipped tar into destination. Only regular files
-// and directories are extracted; an entry that would land outside
-// destination is an error.
+// symlinkStaysInside reports whether a symlink at name - slash-separated,
+// relative to a content root - pointing at target resolves within that
+// root.
+func symlinkStaysInside(name, target string) bool {
+	target = filepath.ToSlash(target)
+	if path.IsAbs(target) || filepath.IsAbs(target) {
+		return false
+	}
+	resolved := path.Join(path.Dir(name), target)
+	return resolved != ".." && !strings.HasPrefix(resolved, "../")
+}
+
+// extractTarGzip unpacks a gzipped tar into destination. Only regular files,
+// directories and symlinks are extracted; an entry that would land outside
+// destination, or a symlink pointing out of it, is an error.
 func extractTarGzip(archivePath, destination string) error {
 	in, err := os.Open(archivePath)
 	if err != nil {
@@ -183,6 +210,23 @@ func extractTarGzip(archivePath, destination string) error {
 			if err := writeReaderToFile(tr, target); err != nil {
 				return err
 			}
+		case tar.TypeSymlink:
+			if !symlinkStaysInside(name, header.Linkname) {
+				return fmt.Errorf("tar symlink %s points outside destination: %s", header.Name, header.Linkname)
+			}
+			if err := writeSymlink(header.Linkname, target); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+func writeSymlink(linkTarget, path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Symlink(linkTarget, path)
 }

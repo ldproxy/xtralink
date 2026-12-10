@@ -161,6 +161,8 @@ func TestSpeaksHTTPS(t *testing.T) {
 func roundTrip(t *testing.T, registry string) {
 	source := t.TempDir()
 	writeTree(t, source, map[string]string{"a.yml": "a", "sub/b.yml": "b", "c.md": "c", ".git/HEAD": "ref"})
+	symlink(t, "a.yml", filepath.Join(source, "link.yml"))
+	symlink(t, "sub", filepath.Join(source, "alias"))
 	driver := NewOCIDriver(zerolog.Nop())
 
 	url := "oci://" + registry + "/test/roundtrip"
@@ -177,7 +179,12 @@ func roundTrip(t *testing.T, registry string) {
 	if err := driver.Sync(Remote{URL: url, Tag: "1.0.0", ResolvedLocalPath: mirror}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	assertFiles(t, mirror, "a.yml", "sub/b.yml")
+	assertFiles(t, mirror, "a.yml", "sub/b.yml", "link.yml", "alias")
+	for link, want := range map[string]string{"link.yml": "a.yml", "alias": "sub"} {
+		if got, err := os.Readlink(filepath.Join(mirror, link)); err != nil || got != want {
+			t.Errorf("mirror %s -> %q (%v), want a symlink to %q", link, got, err, want)
+		}
+	}
 }
 
 // Images published before Push built tar layers carry a zip as a plain

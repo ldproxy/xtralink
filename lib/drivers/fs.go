@@ -1,13 +1,13 @@
 package drivers
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 
-	dirsync "github.com/Varjelus/dirsync"
 	"github.com/rs/zerolog"
 )
 
@@ -79,7 +79,10 @@ func copyLocalFile(src, dst string) error {
 	return writeReaderToFile(in, dst)
 }
 
-// syncPathMirror synchronizes a source directory into dst.
+// syncPathMirror makes dst an exact copy of the directory src: its files,
+// directories and symlinks - a symlink is copied as one, never followed. A
+// file whose content is unchanged is left alone, keeping the modification
+// time the manifest tells changed files by.
 func syncPathMirror(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
@@ -95,42 +98,121 @@ func syncPathMirror(src, dst string) error {
 		return err
 	}
 
-	if err := removeDestinationTypeConflicts(src, dst); err != nil {
+	if err := removeExtraneous(src, dst); err != nil {
 		return err
 	}
-
-	return dirsync.Sync(src, dst)
+	return copyMissingOrChanged(src, dst)
 }
 
-func removeDestinationTypeConflicts(srcDir, dstDir string) error {
-	return filepath.WalkDir(srcDir, func(srcPath string, d fs.DirEntry, err error) error {
+// removeExtraneous deletes what dst holds that src does not, or holds as a
+// different kind of entry (file, directory, symlink).
+func removeExtraneous(src, dst string) error {
+	if _, err := os.Stat(dst); os.IsNotExist(err) {
+		return nil
+	}
+	return filepath.WalkDir(dst, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || path == dst {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dst, path)
 		if err != nil {
 			return err
 		}
-
-		rel, err := filepath.Rel(srcDir, srcPath)
-		if err != nil {
+		srcInfo, err := os.Lstat(filepath.Join(src, rel))
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		if rel == "." {
+		if err == nil && srcInfo.Mode().Type() == entry.Type() {
 			return nil
 		}
-
-		dstPath := filepath.Join(dstDir, rel)
-		dstInfo, err := os.Lstat(dstPath)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
+		if err := os.RemoveAll(path); err != nil {
 			return err
 		}
-
-		if d.IsDir() != dstInfo.IsDir() {
-			return os.RemoveAll(dstPath)
+		if entry.IsDir() {
+			return filepath.SkipDir
 		}
-
 		return nil
 	})
+}
+
+func copyMissingOrChanged(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case entry.Type()&fs.ModeSymlink != 0:
+			linkTarget, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if current, err := os.Readlink(target); err == nil && current == linkTarget {
+				return nil
+			}
+			return writeSymlink(linkTarget, target)
+		case entry.Type().IsRegular():
+			same, err := sameContent(path, target)
+			if err != nil || same {
+				return err
+			}
+			return copyLocalFile(path, target)
+		default:
+			return nil
+		}
+	})
+}
+
+// sameContent reports whether the files a and b hold the same bytes; a
+// missing b is no error, just different.
+func sameContent(a, b string) (bool, error) {
+	aInfo, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	bInfo, err := os.Stat(b)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil || aInfo.Size() != bInfo.Size() {
+		return false, err
+	}
+
+	aFile, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer aFile.Close()
+	bFile, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer bFile.Close()
+
+	aChunk, bChunk := make([]byte, 64*1024), make([]byte, 64*1024)
+	for {
+		aRead, aErr := io.ReadFull(aFile, aChunk)
+		bRead, bErr := io.ReadFull(bFile, bChunk)
+		if !bytes.Equal(aChunk[:aRead], bChunk[:bRead]) {
+			return false, nil
+		}
+		if aErr == io.EOF || aErr == io.ErrUnexpectedEOF {
+			return bErr == aErr, nil
+		}
+		if aErr != nil {
+			return false, aErr
+		}
+		if bErr != nil {
+			return false, bErr
+		}
+	}
 }
 
 func writeReaderToFile(r io.Reader, dst string) error {
