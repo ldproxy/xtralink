@@ -96,20 +96,21 @@ func syncPackageToInspectTemp(appCtx *app.AppContext, p app.Package) (string, fu
 		return "", nil, fmt.Errorf("package driver resolution failed: %w", err)
 	}
 
-	remote := drivers.Remote{
-		Type:              p.Type,
-		ID:                p.Id,
-		URL:               p.URL,
-		Tag:               p.Tag,
-		User:              p.User,
-		Password:          p.Password,
-		Path:              p.Path,
-		ResolvedLocalPath: inspectRoot,
-	}
+	// No manifest path: the temporary copy must leave no state behind next
+	// to the real mirror's.
+	remote := RemoteFor(p)
+	remote.ResolvedLocalPath = inspectRoot
+	remote.ManifestPath = ""
 
 	if err := driver.Sync(remote); err != nil {
 		cleanup()
 		return "", nil, fmt.Errorf("package fetch failed: %w", err)
+	}
+	if !remote.Filter.IsEmpty() {
+		if err := drivers.PruneMirror(inspectRoot, remote.Filter); err != nil {
+			cleanup()
+			return "", nil, err
+		}
 	}
 
 	return inspectRoot, cleanup, nil
