@@ -1,12 +1,11 @@
 package app
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -235,26 +234,34 @@ func LoadSettings(path string) (*Settings, error) {
 		return nil, fmt.Errorf("could not read config (%s): %w", path, err)
 	}
 
-	raw, err = withEnvExpanded(raw)
-	if err != nil {
-		return nil, err
+	// The config is decoded from its tree, so ${VAR} references can be
+	// expanded in between (s. expandEnv) and errors still name the lines of
+	// the file.
+	var root yaml.Node
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("could not parse yaml: %w", err)
 	}
 
-	// KnownFields makes an unrecognized key an error rather than something
-	// silently ignored: a misspelled or renamed setting should say so at
-	// load, not go quietly missing and surface much later as behaviour
-	// nobody asked for. A Step's action parameters still land where they
-	// always did - Step.Params is an inline map, which is exactly the
-	// catch-all strict decoding leaves room for.
-	decoder := yaml.NewDecoder(bytes.NewReader(raw))
-	decoder.KnownFields(true)
-
-	// An empty file decodes to io.EOF rather than a zero Settings, and
-	// "config is empty" is not the complaint to make about it - let
-	// validation say which setting is actually missing.
+	// An empty file has no tree; a zero Settings lets validation say which
+	// setting is actually missing, rather than complaining the config is
+	// empty.
 	var settings Settings
-	if err := decoder.Decode(&settings); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("could not parse yaml: %w", err)
+	if root.Kind != 0 {
+		if err := expandEnv(&root); err != nil {
+			return nil, fmt.Errorf("could not load config: %w", err)
+		}
+
+		// An unrecognized key is an error rather than something silently
+		// ignored: a misspelled or renamed setting should say so at load,
+		// not go quietly missing and surface much later as behaviour nobody
+		// asked for. A Step's action parameters still land where they
+		// always did - Step.Params is an inline map, which takes any key.
+		if err := checkKnownFields(root.Content[0], reflect.TypeFor[Settings]()); err != nil {
+			return nil, fmt.Errorf("could not parse yaml: %w", err)
+		}
+		if err := root.Decode(&settings); err != nil {
+			return nil, fmt.Errorf("could not parse yaml: %w", err)
+		}
 	}
 
 	if err := validateAndNormalize(&settings); err != nil {
@@ -262,24 +269,6 @@ func LoadSettings(path string) (*Settings, error) {
 	}
 
 	return &settings, nil
-}
-
-// withEnvExpanded returns the config with its ${VAR} references expanded
-// (s. expandEnv). Expansion works on the parsed tree, which then goes back
-// to YAML: strict decoding (KnownFields) is only available when decoding
-// bytes, not a tree.
-func withEnvExpanded(raw []byte) ([]byte, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("could not parse yaml: %w", err)
-	}
-	if root.Kind == 0 {
-		return raw, nil
-	}
-	if err := expandEnv(&root); err != nil {
-		return nil, fmt.Errorf("could not load config: %w", err)
-	}
-	return yaml.Marshal(&root)
 }
 
 func validateAndNormalize(settings *Settings) error {

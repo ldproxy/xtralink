@@ -119,6 +119,51 @@ workflows:
 	}
 }
 
+// Whatever the environment holds, a string setting receives it verbatim -
+// even when it reads as YAML null, a number or a bool.
+func TestLoadSettings_ExpandedValuesStayStrings(t *testing.T) {
+	for _, value := range []string{"null", "~", "Null", "123", "true", ""} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("XL_TEST_PASSWORD", value)
+			settings, err := LoadSettings(writeConfig(t, minimalPackage+`    password: ${XL_TEST_PASSWORD}
+`))
+			if err != nil {
+				t.Fatalf("LoadSettings: %v", err)
+			}
+			if got := settings.Packages[0].Password; got != value {
+				t.Errorf("password = %q, want %q", got, value)
+			}
+		})
+	}
+}
+
+// Expansion must not cost the user the line numbers of their own file.
+func TestLoadSettings_ErrorsNameTheLinesOfTheFile(t *testing.T) {
+	t.Setenv("XL_TEST_LONG", strings.Repeat("x", 200))
+	config := `# a comment the re-encoded YAML would drop
+
+credentials:
+  - match: ghcr.io/org
+    password: "${XL_TEST_LONG}"
+
+
+packages:
+  - id: foo
+    type: FS
+    url: /tmp/foo
+    localpath: typo
+`
+	_, err := LoadSettings(writeConfig(t, config))
+	if err == nil || !strings.Contains(err.Error(), "line 12") {
+		t.Errorf("expected the error to point at line 12, got %v", err)
+	}
+
+	_, err = LoadSettings(writeConfig(t, strings.Replace(config, "localpath: typo", "include: notalist", 1)))
+	if err == nil || !strings.Contains(err.Error(), "line 12") {
+		t.Errorf("expected the type error to point at line 12, got %v", err)
+	}
+}
+
 func TestLoadSettings_UnsetEnvVariableIsError(t *testing.T) {
 	path := writeConfig(t, `
 packages:

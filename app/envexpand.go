@@ -61,8 +61,12 @@ func expandEnvBelow(node *yaml.Node, key string) error {
 		if expanded != node.Value {
 			node.Value = expanded
 			// Let the expanded value be typed afresh, so ${PORT} can fill
-			// a number just as a literal would.
+			// a number just as a literal would - but never as null: a
+			// password "null" from the environment is still that string.
 			node.Tag = ""
+			if node.ShortTag() == "!!null" {
+				node.Tag = "!!str"
+			}
 		}
 	}
 	return nil
