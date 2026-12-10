@@ -40,8 +40,8 @@ type ContentSource struct {
 type Layer struct {
 	path       string
 	descriptor ocispec.Descriptor
-	// ContentDigest identifies the packed files by their paths, modes and
-	// contents alone, so the same content packed again - checked out anew,
+	// ContentDigest identifies the packed files by their paths, modes (s.
+	// unixMode) and contents alone, so the same content packed again - checked out anew,
 	// with other timestamps - has the same one. It is the sha256 over one
 	// line per file, sorted by path:
 	//   <path> NUL <unix mode, octal> NUL <sha256 of the content, or of the symlink target> LF
@@ -203,15 +203,22 @@ func writeTar(tw *tar.Writer, files []contentFile) (digest.Digest, error) {
 	return contentDigester.Digest(), nil
 }
 
-// unixMode is the file mode as stat reports it on unix: type and permission
-// bits. A symlink's permissions mean nothing and differ between systems,
-// so they are always 0777.
+// unixMode is the file mode as stat reports it on unix - type and
+// permission bits - reduced to what stays the same wherever the content is
+// checked out. The other permission bits depend on the umask, so like git,
+// a file is 0755 when anyone may execute it and 0644 otherwise. A
+// symlink's permissions mean nothing and differ between systems, so they
+// are always 0777.
 func unixMode(mode fs.FileMode) uint32 {
 	const regularFile, symlink = 0o100000, 0o120000
-	if mode&fs.ModeSymlink != 0 {
+	switch {
+	case mode&fs.ModeSymlink != 0:
 		return symlink | 0o777
+	case mode.Perm()&0o111 != 0:
+		return regularFile | 0o755
+	default:
+		return regularFile | 0o644
 	}
-	return regularFile | uint32(mode.Perm())
 }
 
 // writeTarEntry packs a regular file or a symlink - a symlink as one,

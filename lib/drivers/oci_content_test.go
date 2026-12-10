@@ -8,6 +8,43 @@ import (
 	"time"
 )
 
+// Which permission bits a checkout has depends on the umask; only whether
+// a file is executable may count.
+func TestBuildLayer_PermissionsAreNormalizedLikeGit(t *testing.T) {
+	packWithMode := func(mode os.FileMode) (digest string, unpackedMode os.FileMode) {
+		mirror := t.TempDir()
+		writeTree(t, mirror, map[string]string{"a.sh": "#!/bin/sh"})
+		if err := os.Chmod(filepath.Join(mirror, "a.sh"), mode); err != nil {
+			t.Fatal(err)
+		}
+		source := ContentSource{Name: "test", Mirror: mirror}
+		info, err := os.Stat(filepath.Join(buildAndUnpack(t, source), "a.sh"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contentDigest(t, source), info.Mode().Perm()
+	}
+
+	for _, group := range []struct {
+		modes []os.FileMode
+		want  os.FileMode
+	}{
+		{[]os.FileMode{0o644, 0o664, 0o600, 0o640}, 0o644},
+		{[]os.FileMode{0o755, 0o775, 0o700, 0o744}, 0o755},
+	} {
+		digest, _ := packWithMode(group.modes[0])
+		for _, mode := range group.modes {
+			got, packed := packWithMode(mode)
+			if got != digest {
+				t.Errorf("mode %o gives another content digest than %o", mode, group.modes[0])
+			}
+			if packed != group.want {
+				t.Errorf("mode %o is packed as %o, want %o", mode, packed, group.want)
+			}
+		}
+	}
+}
+
 func buildAndUnpack(t *testing.T, sources ...ContentSource) string {
 	t.Helper()
 	layer, err := BuildLayer(sources)
