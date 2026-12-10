@@ -41,12 +41,17 @@ func (d *gitDriver) Sync(remote Remote) error {
 
 	auth := gitAuth(user, password)
 	ref := gitRef(remote)
+	var err error
 
 	if clonesIntoMirror(remote) {
-		return d.syncFullRepo(remote, ref, auth)
+		err = d.syncFullRepo(remote, ref, auth)
+	} else {
+		err = d.syncSubpathViaCache(remote, ref, auth)
 	}
-
-	return d.syncSubpathViaCache(remote, ref, auth)
+	if err != nil {
+		return err
+	}
+	return recordPulledCommit(remote)
 }
 
 // clonesIntoMirror reports whether remote's local mirror is the clone

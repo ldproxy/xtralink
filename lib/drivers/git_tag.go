@@ -3,6 +3,9 @@ package drivers
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	git "github.com/go-git/go-git/v5"
@@ -73,11 +76,10 @@ func (t GitTag) resolve() (repo *git.Repository, pulled plumbing.Hash, alreadyTa
 	if err != nil {
 		return nil, pulled, false, fmt.Errorf("package %q has no clone at %s to tag - pull it first: %w", t.Remote.ID, dir, err)
 	}
-	head, err := repo.Head()
+	pulled, err = readPulledCommit(t.Remote)
 	if err != nil {
-		return nil, pulled, false, fmt.Errorf("could not read the pulled commit of package %q: %w", t.Remote.ID, err)
+		return nil, pulled, false, err
 	}
-	pulled = head.Hash()
 
 	existing, found, err := remoteTagCommit(t.Remote.URL, t.Name, gitAuth(t.Remote.User, t.Remote.Password))
 	if err != nil {
@@ -88,6 +90,50 @@ func (t GitTag) resolve() (repo *git.Repository, pulled plumbing.Hash, alreadyTa
 			t.Name, t.Remote.URL, existing, pulled)
 	}
 	return repo, pulled, found, nil
+}
+
+// pulledCommitPath is where Sync records the commit a GIT package's mirror
+// was built from. The clone's HEAD is no record of that: a cache clone is
+// shared by every package with the same URL and ref, and moves with each of
+// their pulls.
+func pulledCommitPath(remote Remote) string {
+	return filepath.Join(filepath.Dir(remote.ManifestPath), remote.ID+".commit")
+}
+
+// recordPulledCommit stores the commit remote's clone is at right after a
+// pull. It does nothing for a remote without a ManifestPath.
+func recordPulledCommit(remote Remote) error {
+	if remote.ManifestPath == "" {
+		return nil
+	}
+	dir, err := cloneDir(remote)
+	if err != nil {
+		return err
+	}
+	repo, err := git.PlainOpen(dir)
+	if err != nil {
+		return fmt.Errorf("could not open the clone of package %q: %w", remote.ID, err)
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return fmt.Errorf("could not read the pulled commit of package %q: %w", remote.ID, err)
+	}
+	path := pulledCommitPath(remote)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(head.Hash().String()), 0o644)
+}
+
+func readPulledCommit(remote Remote) (plumbing.Hash, error) {
+	if remote.ManifestPath == "" {
+		return plumbing.ZeroHash, fmt.Errorf("package %q has no manifest path, so its pulled commit is unknown", remote.ID)
+	}
+	raw, err := os.ReadFile(pulledCommitPath(remote))
+	if err != nil {
+		return plumbing.ZeroHash, fmt.Errorf("pulled commit of package %q is unknown - pull it first: %w", remote.ID, err)
+	}
+	return plumbing.NewHash(strings.TrimSpace(string(raw))), nil
 }
 
 // remoteTagCommit looks up the commit tag name points at in the remote
