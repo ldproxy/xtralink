@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/drivers"
@@ -29,6 +31,12 @@ type PublishOptions struct {
 	// Since replaces the configured since: the tag SkipUnchanged compares
 	// with. Empty for both means the tag being published.
 	Since string
+	// Now is the clock autoTag takes the month of a release from; nil
+	// means time.Now.
+	Now func() time.Time
+	// Stdout receives "<publication id> <version>" for every publication
+	// pushed; nil means nowhere.
+	Stdout io.Writer
 }
 
 // Publish pushes the selected publications as OCI images. Unless
@@ -37,6 +45,12 @@ type PublishOptions struct {
 func Publish(appCtx *app.AppContext, opts PublishOptions) error {
 	if err := normalizeTags(&opts); err != nil {
 		return err
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Stdout == nil {
+		opts.Stdout = io.Discard
 	}
 	publications, err := selectPublications(appCtx.Settings, opts.Id)
 	if err != nil {
@@ -91,6 +105,9 @@ func normalizeTags(opts *PublishOptions) error {
 // checkOptionsFor refuses, before anything is pulled or pushed, what
 // publishing p with opts could not do.
 func checkOptionsFor(p app.Publication, opts PublishOptions) error {
+	if p.AutoTag {
+		return checkAutoTagOptions(opts)
+	}
 	tag := cmp.Or(opts.Tag, p.Tag)
 	if tag == "" {
 		return errors.New("no tag: set tag in the config or pass --tag")
@@ -102,6 +119,19 @@ func checkOptionsFor(p app.Publication, opts PublishOptions) error {
 		if err := app.CheckGitTaggable(opts.Tag); err != nil {
 			return fmt.Errorf("--tag: %w", err)
 		}
+	}
+	return nil
+}
+
+// checkAutoTagOptions refuses the options autoTag decides itself.
+func checkAutoTagOptions(opts PublishOptions) error {
+	switch {
+	case opts.Tag != "":
+		return errors.New("--tag cannot be used with autoTag, which computes the version")
+	case opts.Since != "":
+		return errors.New("--since cannot be used with autoTag, which compares with latest")
+	case opts.SkipUnchanged:
+		return errors.New("--skip-unchanged cannot be used with autoTag, which implies it")
 	}
 	return nil
 }
@@ -138,10 +168,7 @@ func packagesOf(publications []app.Publication) []string {
 
 func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) error {
 	tag := cmp.Or(opts.Tag, p.Tag)
-	alsoTags := p.AlsoTag
-	if opts.AlsoTags != nil {
-		alsoTags = opts.AlsoTags
-	}
+	alsoTags := alsoTagsFor(p, opts)
 
 	sources, err := contentSources(appCtx.Settings, p)
 	if err != nil {
@@ -160,9 +187,10 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	user, password := appCtx.Settings.CredentialFor(p.To)
 	target := drivers.Remote{URL: p.To, User: user, Password: password}
 
+	var published drivers.PublishedImage
 	if opts.SkipUnchanged || p.SkipUnchanged {
 		since := cmp.Or(opts.Since, p.Since, tag)
-		published, err := pusher.Published(target, since)
+		published, err = pusher.Published(target, since)
 		if err != nil {
 			return err
 		}
@@ -170,9 +198,23 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 			appCtx.Logger.Info().
 				Str("publication", p.Id).
 				Str("compared_with", p.To+":"+since).
+				Str("version", published.Version).
 				Str("content_digest", content.ContentDigest.String()).
 				Msg("publication unchanged, nothing pushed")
 			return nil
+		}
+	}
+
+	if p.AutoTag {
+		// autoTag implies skipUnchanged since latest, so published is the
+		// release on latest.
+		tag = nextCalver(published.Version, opts.Now()).String()
+		exists, err := pusher.HasTag(target, tag)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("tag %s already exists in %s (another run, or pushed by hand); nothing pushed", tag, p.To)
 		}
 	}
 
@@ -210,7 +252,21 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		Str("content_digest", content.ContentDigest.String()).
 		Int("git_tags", len(gitTags)).
 		Msg("published")
-	return nil
+	_, err = fmt.Fprintf(opts.Stdout, "%s %s\n", p.Id, tag)
+	return err
+}
+
+// alsoTagsFor are the extra tags p is published with: --also-tag replaces
+// the configured ones, but never the latest autoTag moves along.
+func alsoTagsFor(p app.Publication, opts PublishOptions) []string {
+	switch {
+	case opts.AlsoTags == nil:
+		return p.AlsoTag
+	case p.AutoTag:
+		return app.WithLatestTag(opts.AlsoTags)
+	default:
+		return opts.AlsoTags
+	}
 }
 
 func contentSources(settings *app.Settings, p app.Publication) ([]drivers.ContentSource, error) {
