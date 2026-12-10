@@ -127,6 +127,10 @@ That is why a filtered package's mirror may not be `targetDir` itself or contain
 On a publication source, they restrict what of it goes into the image.
 
 Symlinks are published and pulled as symlinks. One pointing outside the content is an error.
+A `path` may run through a symlink, as long as it stays inside the package's content.
+
+Pulled files keep the permissions their image gives them. Published files are packed like git
+checks them out: `0755` when executable, `0644` otherwise.
 
 ## Examples by type
 
@@ -158,7 +162,7 @@ packages:
 - `xtrapkg` (default): an image published by `xtralink publish`, or an older one with a zip layer.
 - `artifact`: any artifact, pulled like `oras pull` followed by `tar -xzf *.tar.gz`. A layer
   titled `*.tar.gz`, `*.tgz` or `*.tar` is unpacked into the content root, a directory pushed by
-  `oras push` is unpacked under its title, and any other layer is written as a file named by its
+  `oras push` is unpacked as that directory, and any other layer is written as a file named by its
   title. A layer without a title is unpacked if its media type is a tar, and an error otherwise.
 - `image`: a container image, pulled as its root filesystem like `crane export`. The layers are
   applied in order, honouring whiteouts. From a multi-platform image, `linux/<this machine's
@@ -316,13 +320,15 @@ publications:
 ### Extra tags
 
 `alsoTag` (or `--also-tag`, repeatable, which replaces the configured list) tags the pushed image
-under more names. The image is uploaded once; the extra tags only point at it.
+under more names. The image is uploaded once; the extra tags only point at it. `--tag` and
+`--also-tag` must be valid image tags, checked before anything is pulled or pushed.
 
 ### Skip unchanged
 
 Every published index carries the annotation `de.ii.xtralink.content-digest`: a sha256 over the
-published files - their paths, modes and contents (or symlink targets), not their timestamps - so
-the same content checked out again has the same digest.
+published files - their paths, whether they are executable, and their contents (or symlink
+targets), not their timestamps or the umask they were checked out with - so the same content
+checked out again has the same digest.
 
 `--skip-unchanged` compares it with the image under `--since` (default: the tag being published).
 If they are equal, nothing is pushed - no tag, no extra tags, no git tag - and `publish` logs that the
@@ -345,6 +351,8 @@ and the tag is pushed to that package's remote with the package's credentials.
 
 - Only for publications with at least one `GIT` source, and never for the tag `latest`.
 - Only the main tag is used, never the `alsoTag` ones.
+- `GIT` packages from the same repository get one tag. They must have been pulled at the same
+  commit; otherwise `publish` fails, naming both, before anything is pushed.
 - A tag of that name already on the same commit counts as success; on another commit it is an
   error, reported before the image is pushed. Tags are never force-pushed.
 
