@@ -5,15 +5,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	"github.com/opencontainers/image-spec/specs-go"
@@ -382,39 +385,51 @@ func remoteRepository(ref, user, password string) (*remote.Repository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid oci repository %q: %w", ref, err)
 	}
+	registry := repo.Reference.Registry
 
-	credential, err := registryCredential(repo.Reference.Registry, user, password)
-	if err != nil {
-		return nil, err
+	httpClient := retry.DefaultClient
+	if isLoopbackRegistry(registry) {
+		transport := loopbackTransport()
+		httpClient = &http.Client{Transport: retry.NewTransport(transport)}
+		repo.PlainHTTP = !speaksHTTPS(transport, registry)
 	}
 	repo.Client = &auth.Client{
-		Client:     retry.DefaultClient,
+		Client:     httpClient,
 		Cache:      auth.NewCache(),
-		Credential: credential,
+		Credential: registryCredential(registry, user, password),
 	}
-	repo.PlainHTTP = isLoopbackRegistry(repo.Reference.Registry)
 
 	return repo, nil
 }
 
 // registryCredential uses the given user and password, or else whatever the
 // docker config ($DOCKER_CONFIG/config.json or ~/.docker/config.json) holds
-// for registry. A registry it knows nothing about is accessed anonymously.
-func registryCredential(registry, user, password string) (auth.CredentialFunc, error) {
+// for registry. A registry it knows nothing about is accessed anonymously -
+// and so is one the docker config cannot answer for, e.g. because the
+// credential helper it names is not installed: that must not break pulling
+// public images.
+func registryCredential(registry, user, password string) auth.CredentialFunc {
 	user, password = strings.TrimSpace(user), strings.TrimSpace(password)
 	if user != "" || password != "" {
-		return auth.StaticCredential(registry, auth.Credential{Username: user, Password: password}), nil
+		return auth.StaticCredential(registry, auth.Credential{Username: user, Password: password})
 	}
 
+	anonymous := func(context.Context, string) (auth.Credential, error) { return auth.EmptyCredential, nil }
 	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("could not read the docker config for %s: %w", registry, err)
+		return anonymous
 	}
-	return credentials.Credential(store), nil
+	fromDockerConfig := credentials.Credential(store)
+	return func(ctx context.Context, hostport string) (auth.Credential, error) {
+		credential, err := fromDockerConfig(ctx, hostport)
+		if err != nil {
+			return anonymous(ctx, hostport)
+		}
+		return credential, nil
+	}
 }
 
-// isLoopbackRegistry reports whether registry runs on this machine. Like
-// docker, such a registry is spoken to over plain HTTP.
+// isLoopbackRegistry reports whether registry runs on this machine.
 func isLoopbackRegistry(registry string) bool {
 	host := registry
 	if h, _, err := net.SplitHostPort(registry); err == nil {
@@ -425,6 +440,27 @@ func isLoopbackRegistry(registry string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// loopbackTransport is for a registry on this machine, which - as docker
+// treats it - may well use a self-signed certificate.
+func loopbackTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return transport
+}
+
+// speaksHTTPS reports whether registry answers over HTTPS. Like docker, a
+// registry on this machine is tried over HTTPS first and over plain HTTP
+// when that fails.
+func speaksHTTPS(transport http.RoundTripper, registry string) bool {
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	resp, err := client.Get("https://" + registry + "/v2/")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
 }
 
 // fetchManifest resolves reference to the image manifest to pull. An index

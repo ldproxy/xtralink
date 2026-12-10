@@ -28,18 +28,29 @@ type registry struct {
 	tags      map[string]digest.Digest // "<repository>:<tag>"
 }
 
-// Start serves an empty registry on a loopback address and returns its
-// "host:port", which xtralink speaks to over plain HTTP.
+// Start serves an empty registry over plain HTTP on a loopback address and
+// returns its "host:port".
 func Start(t *testing.T) string {
 	t.Helper()
-	r := &registry{
+	server := httptest.NewServer(newRegistry())
+	t.Cleanup(server.Close)
+	return strings.TrimPrefix(server.URL, "http://")
+}
+
+// StartTLS is Start over HTTPS, with a self-signed certificate.
+func StartTLS(t *testing.T) string {
+	t.Helper()
+	server := httptest.NewTLSServer(newRegistry())
+	t.Cleanup(server.Close)
+	return strings.TrimPrefix(server.URL, "https://")
+}
+
+func newRegistry() *registry {
+	return &registry{
 		blobs:     map[digest.Digest][]byte{},
 		manifests: map[digest.Digest]manifest{},
 		tags:      map[string]digest.Digest{},
 	}
-	server := httptest.NewServer(r)
-	t.Cleanup(server.Close)
-	return strings.TrimPrefix(server.URL, "http://")
 }
 
 func (r *registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {

@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
+	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/ldproxy/xtralink/lib/drivers/registrytest"
 )
@@ -140,7 +141,24 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 }
 
 func TestOCISync_PullsWhatPushPublished(t *testing.T) {
-	registry := registrytest.Start(t)
+	for name, start := range map[string]func(*testing.T) string{
+		"plain HTTP":                     registrytest.Start,
+		"HTTPS, self-signed on loopback": registrytest.StartTLS,
+	} {
+		t.Run(name, func(t *testing.T) { roundTrip(t, start(t)) })
+	}
+}
+
+func TestSpeaksHTTPS(t *testing.T) {
+	if !speaksHTTPS(loopbackTransport(), registrytest.StartTLS(t)) {
+		t.Error("an HTTPS registry should be spoken to over HTTPS")
+	}
+	if speaksHTTPS(loopbackTransport(), registrytest.Start(t)) {
+		t.Error("a plain HTTP registry should fall back to HTTP")
+	}
+}
+
+func roundTrip(t *testing.T, registry string) {
 	source := t.TempDir()
 	writeTree(t, source, map[string]string{"a.yml": "a", "sub/b.yml": "b", "c.md": "c", ".git/HEAD": "ref"})
 	driver := NewOCIDriver(zerolog.Nop())
@@ -218,36 +236,33 @@ func TestRegistryCredential(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", dockerConfig)
 	ctx := context.Background()
 
-	t.Run("explicit credentials win", func(t *testing.T) {
-		credential, err := registryCredential("registry.example.com", "u", "p")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := credential(ctx, "registry.example.com")
-		if got.Username != "u" || got.Password != "p" {
-			t.Errorf("got %+v, want the explicit u/p", got)
-		}
-	})
+	cases := []struct {
+		name, registry, user, password string
+		want                           auth.Credential
+	}{
+		{"explicit credentials win", "registry.example.com", "u", "p", auth.Credential{Username: "u", Password: "p"}},
+		{"falls back to the docker config", "registry.example.com", "", "", auth.Credential{Username: "docker-user", Password: "docker-pass"}},
+		{"anonymous for an unknown registry", "other.example.com", "", "", auth.EmptyCredential},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := registryCredential(c.registry, c.user, c.password)(ctx, c.registry)
+			if err != nil || got != c.want {
+				t.Errorf("got %+v (%v), want %+v", got, err, c.want)
+			}
+		})
+	}
+}
 
-	t.Run("falls back to the docker config", func(t *testing.T) {
-		credential, err := registryCredential("registry.example.com", "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := credential(ctx, "registry.example.com")
-		if got.Username != "docker-user" || got.Password != "docker-pass" {
-			t.Errorf("got %+v, want the docker config's credentials", got)
-		}
-	})
+// A docker config naming a credential helper that is not installed must
+// not stand in the way of pulling public images.
+func TestRegistryCredential_MissingCredentialHelperMeansAnonymous(t *testing.T) {
+	dockerConfig := t.TempDir()
+	writeTree(t, dockerConfig, map[string]string{"config.json": `{"credsStore":"xtralink-test-no-such-helper"}`})
+	t.Setenv("DOCKER_CONFIG", dockerConfig)
 
-	t.Run("anonymous for an unknown registry", func(t *testing.T) {
-		credential, err := registryCredential("other.example.com", "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, _ := credential(ctx, "other.example.com")
-		if got.Username != "" || got.Password != "" {
-			t.Errorf("got %+v, want no credentials", got)
-		}
-	})
+	got, err := registryCredential("registry.example.com", "", "")(context.Background(), "registry.example.com")
+	if err != nil || got != auth.EmptyCredential {
+		t.Errorf("got %+v (%v), want anonymous access", got, err)
+	}
 }
