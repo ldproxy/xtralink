@@ -118,6 +118,10 @@ type Publication struct {
 	To string `yaml:"to"`
 	// Tag has no default: without it, publish needs --tag.
 	Tag string `yaml:"tag,omitempty"`
+	// AutoTag tags each release with the next calendar version and moves
+	// "latest" along. It implies alsoTag latest, skipUnchanged and since
+	// latest; loading the settings sets them.
+	AutoTag bool `yaml:"autoTag,omitempty"`
 	// AlsoTag are more tags for the pushed image, besides Tag.
 	AlsoTag []string `yaml:"alsoTag,omitempty"`
 	// SkipUnchanged pushes nothing when the content equals what the image
@@ -620,6 +624,11 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 	if p.To == "" {
 		return errors.New("to is required")
 	}
+	if p.AutoTag {
+		if err := applyAutoTag(p); err != nil {
+			return err
+		}
+	}
 	if p.Tag != "" {
 		if err := CheckImageTag(p.Tag); err != nil {
 			return fmt.Errorf("tag: %w", err)
@@ -638,6 +647,9 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 		if err := CheckImageTag(p.AlsoTag[j]); err != nil {
 			return fmt.Errorf("alsoTag[%d]: %w", j, err)
 		}
+	}
+	if p.AutoTag {
+		p.AlsoTag = WithLatestTag(p.AlsoTag)
 	}
 
 	if err := foldShorthandSource(p); err != nil {
@@ -662,6 +674,36 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 		}
 	}
 	return nil
+}
+
+// applyAutoTag sets what autoTag implies, refusing what it decides itself.
+func applyAutoTag(p *Publication) error {
+	switch {
+	case p.Tag != "":
+		return errors.New("tag cannot be set with autoTag, which computes it")
+	case p.SkipUnchanged:
+		return errors.New("skipUnchanged cannot be set with autoTag, which implies it")
+	case p.Since != "":
+		return errors.New("since cannot be set with autoTag, which compares with latest")
+	}
+	p.SkipUnchanged = true
+	p.Since = LatestTag
+	return nil
+}
+
+// LatestTag is the tag an autoTag publication moves along with every
+// release.
+const LatestTag = "latest"
+
+// WithLatestTag returns tags with LatestTag first, once.
+func WithLatestTag(tags []string) []string {
+	withLatest := []string{LatestTag}
+	for _, tag := range tags {
+		if tag != LatestTag {
+			withLatest = append(withLatest, tag)
+		}
+	}
+	return withLatest
 }
 
 // foldShorthandSource turns From, Include and Exclude into the one source
