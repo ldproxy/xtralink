@@ -19,9 +19,7 @@ type SyncDriver interface {
 type PushDriver interface {
 	// Push returns the digest of what it published.
 	Push(push PushRequest) (digest.Digest, error)
-	// Published returns what the image target holds under tag records
-	// about itself, read in one go; the zero PublishedImage when it holds
-	// nothing there.
+	// Published is the zero PublishedImage for a tag target does not hold.
 	Published(target Remote, tag string) (PublishedImage, error)
 	// TagDigest is "" for a tag target does not hold.
 	TagDigest(target Remote, tag string) (digest.Digest, error)

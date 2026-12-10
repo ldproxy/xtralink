@@ -15,8 +15,6 @@ import (
 	rt "github.com/ldproxy/xtralink/lib/drivers/registrytest"
 )
 
-// autoTagFixture is a GIT source published with autoTag and gitTag, and
-// the registry it is published to.
 type autoTagFixture struct {
 	skipFixture
 	appCtx *app.AppContext
@@ -47,7 +45,6 @@ func on(year int, month time.Month, day int) func() time.Time {
 	return func() time.Time { return time.Date(year, month, day, 12, 0, 0, 0, time.UTC) }
 }
 
-// release publishes at now and returns what publish printed on stdout.
 func (f autoTagFixture) release(t *testing.T, now func() time.Time) (stdout string) {
 	t.Helper()
 	var out bytes.Buffer

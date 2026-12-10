@@ -208,8 +208,6 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 	return index.Digest, nil
 }
 
-// Published returns what the index at target:tag records about itself:
-// the content digest and the version it was published with.
 func (d *ociDriver) Published(target Remote, tag string) (PublishedImage, error) {
 	repo, err := pushTargetRepository(target)
 	if err != nil {

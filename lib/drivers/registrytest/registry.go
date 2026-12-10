@@ -29,8 +29,6 @@ type registry struct {
 	manifests map[digest.Digest]manifest
 	tags      map[string]digest.Digest // "<repository>:<tag>"
 
-	// tagAfterListing is applied to tags right after the next tag list
-	// is served, retagAfterPut right after the tag is next put.
 	tagAfterListing map[string]digest.Digest
 	retagAfterPut   map[string]digest.Digest
 
@@ -112,7 +110,6 @@ func (r *Registry) ManifestRequests() int {
 	return r.manifestRequests
 }
 
-// Tag points repository:tag at d, as moving a tag by hand would.
 func (r *Registry) Tag(repository, tag string, d digest.Digest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

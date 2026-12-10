@@ -303,8 +303,6 @@ func checkStillOurs(pusher drivers.PushDriver, target drivers.Remote, ours diges
 	return nil
 }
 
-// unchangedComparison tells whether publishing p skips content equal to
-// what the image under since was published with.
 func unchangedComparison(p app.Publication, opts PublishOptions, tag string) (since string, skipsUnchanged bool) {
 	if p.AutoTag {
 		return latestTag, true
@@ -314,8 +312,6 @@ func unchangedComparison(p app.Publication, opts PublishOptions, tag string) (si
 
 const latestTag = "latest"
 
-// alsoTagsFor are the extra tags p is published with: --also-tag replaces
-// the configured ones, but never the latest autoTag moves along.
 func alsoTagsFor(p app.Publication, opts PublishOptions) []string {
 	alsoTags := p.AlsoTag
 	if opts.AlsoTags != nil {
