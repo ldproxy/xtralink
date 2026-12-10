@@ -68,7 +68,9 @@ func extractTarGzip(archivePath, destination string) error {
 }
 
 // tarUnpacker writes tar entries below root: regular files, directories,
-// symlinks and hard links; other kinds are skipped. An entry replaces
+// symlinks and hard links, with the permissions the archive gives them
+// (a hard link shares those of the file it links); other kinds are
+// skipped. An entry replaces
 // whatever is at its path rather than writing through it, as a later image
 // layer replaces an earlier one. Nothing may land outside root - neither an
 // entry, nor a symlink's target, nor a write through a symlink an earlier
@@ -106,18 +108,25 @@ func (u *tarUnpacker) unpack(header *tar.Header, content io.Reader) error {
 
 	switch header.Typeflag {
 	case tar.TypeDir:
-		if info, err := os.Lstat(target); err == nil && info.IsDir() {
-			return nil
+		if info, err := os.Lstat(target); err != nil || !info.IsDir() {
+			if err := os.RemoveAll(target); err != nil {
+				return err
+			}
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
 		}
-		if err := os.RemoveAll(target); err != nil {
-			return err
-		}
-		return os.MkdirAll(target, 0o755)
+		// The owner keeps full access: the rest of the archive is still to
+		// be written into the directory, and the cache must stay removable.
+		return os.Chmod(target, header.FileInfo().Mode().Perm()|0o700)
 	case tar.TypeReg:
 		if err := os.RemoveAll(target); err != nil {
 			return err
 		}
-		return writeReaderToFile(content, target)
+		if err := writeReaderToFile(content, target); err != nil {
+			return err
+		}
+		return os.Chmod(target, header.FileInfo().Mode().Perm())
 	case tar.TypeSymlink:
 		linkTarget, err := u.linkTarget(target, header.Linkname)
 		if err != nil {

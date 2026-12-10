@@ -215,6 +215,52 @@ func TestOCISync_UnpackedImageIsCachedByManifestDigest(t *testing.T) {
 
 func newTestOCIDriver() *ociDriver { return NewOCIDriver(zerolog.Nop()) }
 
+func TestOCISync_ExecutablesStayExecutable(t *testing.T) {
+	for _, format := range []string{OCIFormatArtifact, OCIFormatImage} {
+		t.Run(format, func(t *testing.T) {
+			registry := rt.New(t)
+			push := func(mode int64) {
+				registry.AddImage(t, "x/tools", "1", nil, rt.Layer{
+					MediaType:   ocispec.MediaTypeImageLayerGzip,
+					Annotations: titled("tools.tar.gz"),
+					Content: rt.TarGz(t,
+						rt.TarEntry{Name: "bin/tool", Content: "#!/bin/sh", Mode: mode},
+						rt.TarEntry{Name: "bin/data", Content: "data", Mode: 0o644},
+					),
+				})
+			}
+			push(0o755)
+			mirror := filepath.Join(t.TempDir(), "mirror")
+			sync := func() {
+				t.Helper()
+				err := newTestOCIDriver().Sync(Remote{URL: "oci://" + registry.Host + "/x/tools", Tag: "1", Format: format, ResolvedLocalPath: mirror})
+				if err != nil {
+					t.Fatalf("Sync: %v", err)
+				}
+			}
+			assertMode := func(name string, want os.FileMode) {
+				t.Helper()
+				info, err := os.Stat(filepath.Join(mirror, filepath.FromSlash(name)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := info.Mode().Perm(); got != want {
+					t.Errorf("%s has mode %o, want %o", name, got, want)
+				}
+			}
+
+			sync()
+			assertMode("bin/tool", 0o755)
+			assertMode("bin/data", 0o644)
+
+			// Only the mode changed: the mirror's unchanged file follows it.
+			push(0o700)
+			sync()
+			assertMode("bin/tool", 0o700)
+		})
+	}
+}
+
 func TestOCISync_ArtifactDirectoryEntryOutsideItsTitleIsError(t *testing.T) {
 	for name, entry := range map[string]rt.TarEntry{
 		"beside":  rt.File("other/index.html", "x"),

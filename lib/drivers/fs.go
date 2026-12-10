@@ -70,13 +70,21 @@ func (d *fsDriver) syncBackChanges(remote Remote) error {
 	return nil
 }
 
+// copyLocalFile copies the file src to dst, permissions included.
 func copyLocalFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	return writeReaderToFile(in, dst)
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := writeReaderToFile(in, dst); err != nil {
+		return err
+	}
+	return os.Chmod(dst, info.Mode().Perm())
 }
 
 // syncPathMirror makes dst an exact copy of the directory src: its files,
@@ -160,14 +168,30 @@ func copyMissingOrChanged(src, dst string) error {
 			return writeSymlink(linkTarget, target)
 		case entry.Type().IsRegular():
 			same, err := sameContent(path, target)
-			if err != nil || same {
+			if err != nil {
 				return err
 			}
-			return copyLocalFile(path, target)
+			if !same {
+				return copyLocalFile(path, target)
+			}
+			return syncPermissions(path, target)
 		default:
 			return nil
 		}
 	})
+}
+
+// syncPermissions gives dst the permissions of src, if they differ.
+func syncPermissions(src, dst string) error {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	dstInfo, err := os.Stat(dst)
+	if err != nil || dstInfo.Mode().Perm() == srcInfo.Mode().Perm() {
+		return err
+	}
+	return os.Chmod(dst, srcInfo.Mode().Perm())
 }
 
 // sameContent reports whether the files a and b hold the same bytes; a

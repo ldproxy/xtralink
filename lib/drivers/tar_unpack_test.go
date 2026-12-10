@@ -8,6 +8,38 @@ import (
 	rt "github.com/ldproxy/xtralink/lib/drivers/registrytest"
 )
 
+func TestTarUnpacker_AppliesTheArchivesPermissions(t *testing.T) {
+	base := t.TempDir()
+	archive := filepath.Join(base, "layer.tar")
+	content := rt.Tar(t,
+		rt.TarEntry{Name: "bin", Dir: true, Mode: 0o750},
+		rt.TarEntry{Name: "bin/tool", Content: "#!/bin/sh", Mode: 0o755},
+		rt.TarEntry{Name: "bin/private", Content: "secret", Mode: 0o600},
+		rt.TarEntry{Name: "bin/alias", HardLink: "bin/tool"},
+	)
+	if err := os.WriteFile(archive, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "root")
+	unpacker, err := newTarUnpacker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forEachTarEntry(archive, unpacker.unpack); err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+
+	for name, want := range map[string]os.FileMode{"bin": 0o750, "bin/tool": 0o755, "bin/private": 0o600, "bin/alias": 0o755} {
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", name, got, want)
+		}
+	}
+}
+
 // Whether an escaping archive is refused or defused, nothing may land next
 // to the root it is unpacked into.
 func TestTarUnpacker_NeverWritesOutsideRoot(t *testing.T) {
