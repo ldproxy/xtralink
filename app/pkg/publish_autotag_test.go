@@ -256,6 +256,7 @@ func TestAutoTag_RefusesOptionsItDecides(t *testing.T) {
 		"--skip-unchanged": {SkipUnchanged: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			opts.Id = "pub"
 			err := Publish(f.appCtx, opts)
 			if err == nil || !strings.Contains(err.Error(), name+" cannot be used with autoTag") {
 				t.Fatalf("expected %s to be refused, got %v", name, err)
@@ -267,6 +268,24 @@ func TestAutoTag_RefusesOptionsItDecides(t *testing.T) {
 				t.Error("something was pushed")
 			}
 		})
+	}
+}
+
+func TestAutoTag_PublishingAllAppliesTagOptionsToTheOthersOnly(t *testing.T) {
+	f := newAutoTagFixture(t, `  - id: plain
+    from: configs
+    to: oci://`+rt.New(t).Host+`/x/plain
+`)
+	var out bytes.Buffer
+	err := Publish(f.appCtx, PublishOptions{Tag: "1.0", SkipUnchanged: true, Now: on(2026, time.December, 10), Stdout: &out})
+	if err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if out.String() != "pub 2026.12.100\nplain 1.0\n" {
+		t.Errorf("stdout = %q, want both publications released", out.String())
+	}
+	if !strings.Contains(f.log.String(), `"publication":"pub","ignored":["--tag","--skip-unchanged"]`) {
+		t.Errorf("the log should say which options the autoTag publication ignores: %s", f.log)
 	}
 }
 

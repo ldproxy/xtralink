@@ -59,6 +59,10 @@ func Publish(appCtx *app.AppContext, opts PublishOptions) error {
 		return err
 	}
 	for _, p := range publications {
+		if p.AutoTag && opts.Id == "" {
+			logOptionsAutoTagIgnores(appCtx, p, opts)
+			continue
+		}
 		if err := checkOptionsFor(p, opts); err != nil {
 			return fmt.Errorf("publication %q: %w", p.Id, err)
 		}
@@ -108,7 +112,10 @@ func normalizeTags(opts *PublishOptions) error {
 // publishing p with opts could not do.
 func checkOptionsFor(p app.Publication, opts PublishOptions) error {
 	if p.AutoTag {
-		return checkAutoTagOptions(opts)
+		if decided := optionsAutoTagDecides(opts); len(decided) > 0 {
+			return fmt.Errorf("%s cannot be used with autoTag, which computes the version and compares with latest", strings.Join(decided, ", "))
+		}
+		return nil
 	}
 	tag := cmp.Or(opts.Tag, p.Tag)
 	if tag == "" {
@@ -125,17 +132,29 @@ func checkOptionsFor(p app.Publication, opts PublishOptions) error {
 	return nil
 }
 
-// checkAutoTagOptions refuses the options autoTag decides itself.
-func checkAutoTagOptions(opts PublishOptions) error {
-	switch {
-	case opts.Tag != "":
-		return errors.New("--tag cannot be used with autoTag, which computes the version")
-	case opts.Since != "":
-		return errors.New("--since cannot be used with autoTag, which compares with latest")
-	case opts.SkipUnchanged:
-		return errors.New("--skip-unchanged cannot be used with autoTag, which implies it")
+func optionsAutoTagDecides(opts PublishOptions) []string {
+	var decided []string
+	if opts.Tag != "" {
+		decided = append(decided, "--tag")
 	}
-	return nil
+	if opts.Since != "" {
+		decided = append(decided, "--since")
+	}
+	if opts.SkipUnchanged {
+		decided = append(decided, "--skip-unchanged")
+	}
+	return decided
+}
+
+// logOptionsAutoTagIgnores is for publishing all publications, where the
+// options are meant for the others and must not stop the autoTag ones.
+func logOptionsAutoTagIgnores(appCtx *app.AppContext, p app.Publication, opts PublishOptions) {
+	if ignored := optionsAutoTagDecides(opts); len(ignored) > 0 {
+		appCtx.Logger.Info().
+			Str("publication", p.Id).
+			Strs("ignored", ignored).
+			Msg("autoTag publication ignores options it decides itself")
+	}
 }
 
 func selectPublications(settings *app.Settings, id string) ([]app.Publication, error) {
