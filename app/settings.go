@@ -154,7 +154,8 @@ func (s *Settings) CredentialFor(url string) (user, password string) {
 
 func urlSegments(url string) []string {
 	rest := strings.TrimSpace(url)
-	if _, afterScheme, found := strings.Cut(rest, "://"); found {
+	scheme, afterScheme, hasScheme := strings.Cut(rest, "://")
+	if hasScheme {
 		rest = afterScheme
 	}
 	var segments []string
@@ -163,10 +164,25 @@ func urlSegments(url string) []string {
 			segments = append(segments, segment)
 		}
 	}
-	if len(segments) > 0 {
-		segments[0] = strings.ToLower(segments[0])
+	if len(segments) == 0 {
+		return nil
+	}
+	segments[0] = strings.ToLower(segments[0])
+
+	// The host is the only segment that may carry a ":" (its port).
+	last := len(segments) - 1
+	if (!hasScheme || strings.EqualFold(scheme, "oci")) && last > 0 {
+		segments[last] = imageName(segments[last])
 	}
 	return segments
+}
+
+// imageName strips the tag or digest from the last segment of an image
+// reference: "image:1.0" and "image@sha256:..." both name "image".
+func imageName(segment string) string {
+	name, _, _ := strings.Cut(segment, "@")
+	name, _, _ = strings.Cut(name, ":")
+	return name
 }
 
 func hasSegmentPrefix(segments, prefix []string) bool {

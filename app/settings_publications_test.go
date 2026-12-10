@@ -21,6 +21,8 @@ func TestCredentialFor(t *testing.T) {
 		{"ghcr.io/my-org", "org"},                    // exact, no scheme
 		{"https://github.com/my-org/repo.git", "gh"}, // scheme ignored, host case-insensitive
 		{"oci://docker.io/library/x", ""},
+		{"oci://ghcr.io/my-org/team:1.0", "team"},        // a tag is no path segment
+		{"oci://ghcr.io/my-org/team@sha256:abc", "team"}, // nor is a digest
 	}
 	for _, c := range cases {
 		if user, _ := s.CredentialFor(c.url); user != c.wantUser {
