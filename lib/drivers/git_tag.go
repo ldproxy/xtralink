@@ -23,6 +23,13 @@ type GitTag struct {
 	Message string
 }
 
+// PulledCommit returns the commit the tag is set on: the one the package
+// was last pulled at.
+func (t GitTag) PulledCommit() (string, error) {
+	commit, err := readPulledCommit(t.Remote)
+	return commit.String(), err
+}
+
 // Check fails if the tag already exists at the remote on a commit other
 // than the pulled one - the conflict Push would run into, found before
 // anything else was published.

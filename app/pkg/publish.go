@@ -167,7 +167,10 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	// The git tags are checked before the image is pushed: a tag that
 	// already names another commit would otherwise only fail after the
 	// image under the same tag had been replaced.
-	gitTags := gitTagsOf(appCtx.Settings, p, tag)
+	gitTags, err := gitTagsOf(appCtx.Settings, p, tag)
+	if err != nil {
+		return err
+	}
 	for _, gitTag := range gitTags {
 		if err := gitTag.Check(); err != nil {
 			return err
@@ -220,21 +223,46 @@ func contentSources(settings *app.Settings, p app.Publication) ([]drivers.Conten
 }
 
 // gitTagsOf lists the tags a publication with GitTag sets when published
-// under tag: one per GIT package it is published from, on that package's
-// pulled commit.
-func gitTagsOf(settings *app.Settings, p app.Publication, tag string) []drivers.GitTag {
+// under tag: one per repository of its GIT packages, on the commit they
+// were pulled at. Packages from the same repository share that one tag,
+// so they must have been pulled at the same commit.
+func gitTagsOf(settings *app.Settings, p app.Publication, tag string) ([]drivers.GitTag, error) {
 	if !p.GitTag {
-		return nil
+		return nil, nil
 	}
+	type taggedPackage struct{ id, commit string }
+	taggedRepositories := map[string]taggedPackage{}
 	var tags []drivers.GitTag
-	seen := map[string]bool{}
 	for _, source := range p.Sources {
 		pkg, err := settings.GetPackage(source.From)
-		if err != nil || pkg.Type != "GIT" || seen[pkg.Id] {
+		if err != nil {
+			return nil, err
+		}
+		if pkg.Type != "GIT" {
 			continue
 		}
-		seen[pkg.Id] = true
-		tags = append(tags, drivers.GitTag{Remote: RemoteFor(*pkg), Name: p.GitTagName(tag)})
+		gitTag := drivers.GitTag{Remote: RemoteFor(*pkg), Name: p.GitTagName(tag)}
+		commit, err := gitTag.PulledCommit()
+		if err != nil {
+			return nil, err
+		}
+
+		repository := sameRepositoryKey(pkg.URL)
+		earlier, tagged := taggedRepositories[repository]
+		switch {
+		case !tagged:
+			taggedRepositories[repository] = taggedPackage{id: pkg.Id, commit: commit}
+			tags = append(tags, gitTag)
+		case earlier.commit != commit:
+			return nil, fmt.Errorf("git tag %q cannot name both commits of %s: package %q was pulled at %s, package %q at %s",
+				gitTag.Name, pkg.URL, earlier.id, earlier.commit, pkg.Id, commit)
+		}
 	}
-	return tags
+	return tags, nil
+}
+
+// sameRepositoryKey is equal for the URLs of one repository, written with
+// or without a trailing slash or ".git".
+func sameRepositoryKey(url string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(url), "/"), ".git")
 }

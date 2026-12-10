@@ -377,6 +377,67 @@ func TestPublish_ContentDigestIsStableAcrossAFreshClone(t *testing.T) {
 	}
 }
 
+// Two packages from one repository share one git tag name.
+func TestPublish_GitTagOfTwoPackagesFromOneRepository(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	first := repo.Commit(map[string]string{"config/a.yml": "a", "www/b.html": "b"})
+	registry := rt.New(t)
+	config := `
+packages:
+  - id: whole
+    type: GIT
+    url: ` + repo.URL + `
+  - id: www
+    type: GIT
+    url: ` + repo.URL + `/
+    path: www
+publications:
+  - id: pub
+    to: oci://` + registry.Host + `/x/pub
+    tag: "1.0"
+    gitTag: true
+    sources:
+      - from: whole
+        include: [config/**]
+      - from: www
+        into: www
+`
+
+	t.Run("pulled at the same commit: tagged once", func(t *testing.T) {
+		appCtx, _ := newAppContext(t, config)
+		if err := Publish(appCtx, PublishOptions{}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		if commit, _, found := repo.TagCommit("pub/1.0"); !found || commit != first {
+			t.Errorf("pub/1.0 points at %s (found %v), want %s", commit, found, first)
+		}
+	})
+
+	t.Run("pulled at different commits: refused before pushing", func(t *testing.T) {
+		appCtx, _ := newAppContext(t, config)
+		if err := Pull(appCtx, "whole"); err != nil {
+			t.Fatalf("Pull: %v", err)
+		}
+		repo.Commit(map[string]string{"www/b.html": "changed"})
+		appCtx.Drivers = drivers.NewFactory()
+		if err := Pull(appCtx, "www"); err != nil {
+			t.Fatalf("Pull: %v", err)
+		}
+
+		uploads := registry.ManifestUploads() + registry.BlobUploads()
+		err := Publish(appCtx, PublishOptions{Tag: "2.0", NoSync: true})
+		if err == nil || !strings.Contains(err.Error(), `"whole"`) || !strings.Contains(err.Error(), `"www"`) {
+			t.Fatalf("expected an error naming both packages, got %v", err)
+		}
+		if registry.ManifestUploads()+registry.BlobUploads() != uploads {
+			t.Error("the image was pushed although the git tag could not be set")
+		}
+		if _, _, found := repo.TagCommit("pub/2.0"); found {
+			t.Error("pub/2.0 was tagged")
+		}
+	})
+}
+
 func TestPublish_BadTagFlagsFailBeforeAnythingHappens(t *testing.T) {
 	source := t.TempDir()
 	writeFiles(t, source, map[string]string{"a.yml": "a"})
