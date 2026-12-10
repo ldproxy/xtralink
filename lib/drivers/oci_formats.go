@@ -96,7 +96,7 @@ func (d *ociDriver) syncUnpacked(ctx context.Context, repo oras.ReadOnlyTarget, 
 }
 
 // unpackArtifact gives what `oras pull` followed by `tar -xzf *.tar.gz`
-// gives: a directory oras pushed is unpacked under its title, a tar is
+// gives: a directory oras pushed is unpacked as that directory, a tar is
 // unpacked into root, and any other layer is written as a file named by
 // its title.
 func unpackArtifact(ctx context.Context, repo oras.ReadOnlyTarget, manifest ocispec.Manifest, root string) error {
@@ -109,7 +109,7 @@ func unpackArtifact(ctx context.Context, repo oras.ReadOnlyTarget, manifest ocis
 		err := withBlob(ctx, repo, layer, func(blob string) error {
 			switch {
 			case layer.Annotations[orasfile.AnnotationUnpack] == "true":
-				return unpackInto(unpacker, title, blob)
+				return unpackOrasDirectory(unpacker, title, blob)
 			case isTarName(title), title == "" && isTarMediaType(layer.MediaType):
 				return forEachTarEntry(blob, unpacker.unpack)
 			case title == "":
@@ -125,16 +125,19 @@ func unpackArtifact(ctx context.Context, repo oras.ReadOnlyTarget, manifest ocis
 	return nil
 }
 
-// unpackInto unpacks the tar at blob into the directory dir below the
-// unpacker's root.
-func unpackInto(unpacker *tarUnpacker, dir, blob string) error {
-	name, isRoot, err := entryName(dir)
+// unpackOrasDirectory unpacks a directory `oras push` packed. Its entries
+// are named with the directory's title as first segment - except for the
+// title ".", which xtralink pushes - and must lie below it. Like oras-go's
+// extractTarDirectory, the title is stripped and the rest unpacked into
+// the directory, so nothing in it may reach outside it.
+func unpackOrasDirectory(unpacker *tarUnpacker, title, blob string) error {
+	dir, isRoot, err := entryName(title)
 	if err != nil {
 		return err
 	}
 	into := unpacker
 	if !isRoot {
-		placed, err := unpacker.place(name)
+		placed, err := unpacker.place(dir)
 		if err != nil {
 			return err
 		}
@@ -142,7 +145,32 @@ func unpackInto(unpacker *tarUnpacker, dir, blob string) error {
 			return err
 		}
 	}
-	return forEachTarEntry(blob, into.unpack)
+
+	belowDir := func(raw string) (string, error) {
+		name, _, err := entryName(raw)
+		if err != nil || isRoot {
+			return name, err
+		}
+		if name == dir {
+			return ".", nil
+		}
+		if rel, inside := strings.CutPrefix(name, dir+"/"); inside {
+			return rel, nil
+		}
+		return "", fmt.Errorf("entry %s lies outside the directory %s it was pushed as", raw, title)
+	}
+	return forEachTarEntry(blob, func(header *tar.Header, content io.Reader) error {
+		stripped := *header
+		if stripped.Name, err = belowDir(header.Name); err != nil {
+			return err
+		}
+		if header.Typeflag == tar.TypeLink {
+			if stripped.Linkname, err = belowDir(header.Linkname); err != nil {
+				return err
+			}
+		}
+		return into.unpack(&stripped, content)
+	})
 }
 
 func writeTitledFile(unpacker *tarUnpacker, title, blob string) error {

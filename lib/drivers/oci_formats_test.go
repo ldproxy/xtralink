@@ -59,7 +59,15 @@ func TestOCISync_ArtifactUnpacksTarsAndWritesOtherLayersAsFiles(t *testing.T) {
 				ocispec.AnnotationTitle:   "www",
 				orasfile.AnnotationUnpack: "true",
 			},
-			Content: rt.TarGz(t, rt.File("index.html", "html")),
+			// As oras-go's tarDirectory packs `oras push repo www/`: every
+			// entry named with the directory first.
+			Content: rt.TarGz(t,
+				rt.TarEntry{Name: "www/", Dir: true},
+				rt.File("www/index.html", "html"),
+				rt.TarEntry{Name: "www/css/", Dir: true},
+				rt.File("www/css/site.css", "css"),
+				rt.TarEntry{Name: "www/home.html", HardLink: "www/index.html"},
+			),
 		},
 		rt.Layer{
 			MediaType: ocispec.MediaTypeImageLayer,
@@ -71,7 +79,7 @@ func TestOCISync_ArtifactUnpacksTarsAndWritesOtherLayersAsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	assertFiles(t, mirror, "opt/a.txt", "opt/link.txt", "README.md", "www/index.html", "untitled/b.txt")
+	assertFiles(t, mirror, "opt/a.txt", "opt/link.txt", "README.md", "www/index.html", "www/home.html", "www/css/site.css", "untitled/b.txt")
 	assertFileContent(t, filepath.Join(mirror, "README.md"), "readme")
 	assertLink(t, filepath.Join(mirror, "opt", "link.txt"), "a.txt")
 }
@@ -206,6 +214,46 @@ func TestOCISync_UnpackedImageIsCachedByManifestDigest(t *testing.T) {
 }
 
 func newTestOCIDriver() *ociDriver { return NewOCIDriver(zerolog.Nop()) }
+
+func TestOCISync_ArtifactDirectoryEntryOutsideItsTitleIsError(t *testing.T) {
+	for name, entry := range map[string]rt.TarEntry{
+		"beside":  rt.File("other/index.html", "x"),
+		"symlink": {Name: "www/up", Link: "../other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			registry := rt.New(t)
+			registry.AddImage(t, "x/artifact", "1", nil, rt.Layer{
+				MediaType:   ocispec.MediaTypeImageLayerGzip,
+				Annotations: map[string]string{ocispec.AnnotationTitle: "www", orasfile.AnnotationUnpack: "true"},
+				Content:     rt.TarGz(t, rt.File("www/index.html", "html"), entry),
+			})
+			if _, err := syncFormat(t, registry, "x/artifact", OCIFormatArtifact); err == nil {
+				t.Error("expected an entry leaving the pushed directory to be refused")
+			}
+		})
+	}
+}
+
+// xtralink publishes its content as a directory titled ".".
+func TestOCISync_ArtifactPullsWhatPublishPushed(t *testing.T) {
+	registry := rt.New(t)
+	source := t.TempDir()
+	writeTree(t, source, map[string]string{"a.yml": "a", "sub/b.yml": "b"})
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Mirror: source}})
+	if err != nil {
+		t.Fatalf("BuildLayer: %v", err)
+	}
+	defer layer.Remove()
+	if _, err := newTestOCIDriver().Push(PushRequest{Content: layer, Target: Remote{URL: "oci://" + registry.Host + "/x/artifact"}, Tag: "1"}); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+
+	mirror, err := syncFormat(t, registry, "x/artifact", OCIFormatArtifact)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	assertFiles(t, mirror, "a.yml", "sub/b.yml")
+}
 
 func TestOCISync_ImageWhiteoutInAMissingDirectoryCreatesNothing(t *testing.T) {
 	registry := rt.New(t)
