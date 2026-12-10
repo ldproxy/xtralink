@@ -191,6 +191,31 @@ func TestAutoTag_RefusesATagThatAlreadyExists(t *testing.T) {
 	}
 }
 
+func TestAutoTag_FailsWhenAParallelRunTookTheTagRightAfterThePush(t *testing.T) {
+	for _, tag := range []string{"2026.12.101", "latest"} {
+		t.Run(tag, func(t *testing.T) {
+			f := newAutoTagFixture(t, "")
+			december := on(2026, time.December, 10)
+			f.release(t, december)
+			parallelRelease := f.registry.AddIndex(t, "x/pub", "", nil)
+			f.registry.RetagAfterPut("x/pub", tag, parallelRelease.Digest)
+			f.change(t, "changed")
+
+			var out bytes.Buffer
+			err := Publish(f.appCtx, PublishOptions{Now: december, Stdout: &out})
+			if err == nil || !strings.Contains(err.Error(), ":"+tag+" points at "+parallelRelease.Digest.String()) {
+				t.Fatalf("expected the lost race on %s to fail, got %v", tag, err)
+			}
+			if _, _, found := f.repo.TagCommit("pub/2026.12.101"); found {
+				t.Error("a git tag was set for a release whose tags another run took")
+			}
+			if out.Len() != 0 {
+				t.Errorf("stdout = %q, want nothing", out.String())
+			}
+		})
+	}
+}
+
 func TestAutoTag_GitTagsTheComputedVersion(t *testing.T) {
 	f := newAutoTagFixture(t, "")
 	f.release(t, on(2026, time.December, 10))

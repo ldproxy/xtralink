@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
+
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/drivers"
 )
@@ -210,11 +212,11 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 			return err
 		}
 		tag = nextCalver(existingTags, opts.Now()).String()
-		exists, err := pusher.HasTag(target, tag)
+		existing, err := pusher.TagDigest(target, tag)
 		if err != nil {
 			return err
 		}
-		if exists {
+		if existing != "" {
 			return fmt.Errorf("tag %s already exists in %s (another run, or pushed by hand); nothing pushed", tag, p.To)
 		}
 	}
@@ -232,13 +234,18 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		}
 	}
 
-	digest, err := pusher.Push(drivers.PushRequest{Content: content, Target: target, Tag: tag, AlsoTags: alsoTags})
+	indexDigest, err := pusher.Push(drivers.PushRequest{Content: content, Target: target, Tag: tag, AlsoTags: alsoTags})
 	if err != nil {
 		return err
 	}
+	if p.AutoTag {
+		if err := checkStillOurs(pusher, target, indexDigest, tag, latestTag); err != nil {
+			return err
+		}
+	}
 
 	for _, gitTag := range gitTags {
-		gitTag.Message = fmt.Sprintf("Published as %s:%s\n\n%s", p.To, tag, digest)
+		gitTag.Message = fmt.Sprintf("Published as %s:%s\n\n%s", p.To, tag, indexDigest)
 		if err := gitTag.Push(); err != nil {
 			return err
 		}
@@ -249,12 +256,28 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		Str("target", p.To).
 		Str("tag", tag).
 		Strs("also_tags", alsoTags).
-		Str("digest", digest.String()).
+		Str("digest", indexDigest.String()).
 		Str("content_digest", content.ContentDigest.String()).
 		Int("git_tags", len(gitTags)).
 		Msg("published")
 	_, err = fmt.Fprintf(opts.Stdout, "%s %s\n", p.Id, tag)
 	return err
+}
+
+// checkStillOurs catches what the existing-tag guard cannot: a parallel run
+// that pushed the same version, or moved latest, between that check and our
+// push. No registry offers a lock to rule this out.
+func checkStillOurs(pusher drivers.PushDriver, target drivers.Remote, ours digest.Digest, tags ...string) error {
+	for _, tag := range tags {
+		current, err := pusher.TagDigest(target, tag)
+		if err != nil {
+			return err
+		}
+		if current != ours {
+			return fmt.Errorf("%s:%s points at %s, not at the image just pushed (%s): another run published at the same time; check the tags before publishing again", target.URL, tag, current, ours)
+		}
+	}
+	return nil
 }
 
 // unchangedComparison tells whether publishing p skips content equal to

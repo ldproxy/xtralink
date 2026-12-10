@@ -180,15 +180,15 @@ func TestOCIPublished_ReadsContentDigestAndVersionInOneRequest(t *testing.T) {
 	}
 }
 
-func TestOCIHasTag(t *testing.T) {
+func TestOCITagDigest(t *testing.T) {
 	registry := registrytest.New(t)
-	registry.AddIndex(t, "x/pub", "1.0", nil)
+	index := registry.AddIndex(t, "x/pub", "1.0", nil)
 	target := Remote{URL: "oci://" + registry.Host + "/x/pub"}
 	driver := NewOCIDriver(zerolog.Nop())
 
-	for tag, want := range map[string]bool{"1.0": true, "2.0": false} {
-		if got, err := driver.HasTag(target, tag); err != nil || got != want {
-			t.Errorf("HasTag(%s) = %v, %v; want %v", tag, got, err, want)
+	for tag, want := range map[string]digest.Digest{"1.0": index.Digest, "2.0": ""} {
+		if got, err := driver.TagDigest(target, tag); err != nil || got != want {
+			t.Errorf("TagDigest(%s) = %v, %v; want %q", tag, got, err, want)
 		}
 	}
 }

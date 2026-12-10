@@ -23,7 +23,8 @@ type PushDriver interface {
 	// about itself, read in one go; the zero PublishedImage when it holds
 	// nothing there.
 	Published(target Remote, tag string) (PublishedImage, error)
-	HasTag(target Remote, tag string) (bool, error)
+	// TagDigest is "" for a tag target does not hold.
+	TagDigest(target Remote, tag string) (digest.Digest, error)
 	Tags(target Remote) ([]string, error)
 }
 

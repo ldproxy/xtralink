@@ -238,20 +238,19 @@ func published(ctx context.Context, repo oras.ReadOnlyTarget, tag string) (Publi
 	}, nil
 }
 
-// HasTag reports whether target:tag exists.
-func (d *ociDriver) HasTag(target Remote, tag string) (bool, error) {
+func (d *ociDriver) TagDigest(target Remote, tag string) (digest.Digest, error) {
 	repo, err := pushTargetRepository(target)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	_, err = repo.Resolve(context.Background(), tag)
+	desc, err := repo.Resolve(context.Background(), tag)
 	switch {
 	case errors.Is(err, errdef.ErrNotFound):
-		return false, nil
+		return "", nil
 	case err != nil:
-		return false, fmt.Errorf("could not resolve tag %q: %w", tag, err)
+		return "", fmt.Errorf("could not resolve tag %q: %w", tag, err)
 	}
-	return true, nil
+	return desc.Digest, nil
 }
 
 func (d *ociDriver) Tags(target Remote) ([]string, error) {

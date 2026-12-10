@@ -30,8 +30,9 @@ type registry struct {
 	tags      map[string]digest.Digest // "<repository>:<tag>"
 
 	// tagAfterListing is applied to tags right after the next tag list
-	// is served.
+	// is served, retagAfterPut right after the tag is next put.
 	tagAfterListing map[string]digest.Digest
+	retagAfterPut   map[string]digest.Digest
 
 	blobUploads      int
 	blobDownloads    int
@@ -77,6 +78,7 @@ func newRegistry() *registry {
 		tags:      map[string]digest.Digest{},
 
 		tagAfterListing: map[string]digest.Digest{},
+		retagAfterPut:   map[string]digest.Digest{},
 	}
 }
 
@@ -124,6 +126,14 @@ func (r *Registry) TagAfterListing(repository, tag string, d digest.Digest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tagAfterListing[repository+":"+tag] = d
+}
+
+// RetagAfterPut points repository:tag at d right after the tag is next
+// put, as a parallel run would that tags just after another one.
+func (r *Registry) RetagAfterPut(repository, tag string, d digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.retagAfterPut[repository+":"+tag] = d
 }
 
 // Resolve returns the digest repository:tag points at.
@@ -208,6 +218,10 @@ func (r *registry) manifest(w http.ResponseWriter, req *http.Request, repository
 		}
 		r.manifestUploads++
 		d := r.storeManifest(repository, ref, req.Header.Get("Content-Type"), body)
+		if retag, ok := r.retagAfterPut[repository+":"+ref]; ok {
+			r.tags[repository+":"+ref] = retag
+			delete(r.retagAfterPut, repository+":"+ref)
+		}
 		w.Header().Set("Docker-Content-Digest", d.String())
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodGet, http.MethodHead:
