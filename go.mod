@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/Varjelus/dirsync v0.0.0-20161105165804-51d44bc3b5fb
 	github.com/alecthomas/kong v1.12.1
+	github.com/bmatcuk/doublestar/v4 v4.9.1
 	github.com/go-git/go-git/v5 v5.16.5
 	github.com/google/uuid v1.6.0
 	github.com/joho/godotenv v1.6.0-pre.4

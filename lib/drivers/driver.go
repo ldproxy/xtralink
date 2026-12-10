@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/rs/zerolog"
 )
 
@@ -14,9 +15,10 @@ type SyncDriver interface {
 
 // PushDriver pushes prepared content to a remote target, building a new,
 // self-contained artifact (e.g. an OCI image) - the target isn't modified
-// in place, a new version of it is created.
+// in place, a new version of it is created. It returns the digest of what
+// it published.
 type PushDriver interface {
-	Push(push PushRequest) error
+	Push(push PushRequest) (digest.Digest, error)
 }
 
 // SyncBackDriver carries a local change (including deletions) back to the

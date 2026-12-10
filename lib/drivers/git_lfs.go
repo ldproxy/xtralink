@@ -48,17 +48,19 @@ type lfsPointer struct {
 // as pointer stubs. This step reconstitutes them after clone/pull. It is a
 // no-op for repositories that do not use LFS.
 func resolveLFS(logger zerolog.Logger, gitURL string, auth *githttp.BasicAuth, scanRoot string) error {
-	endpoint, err := lfsEndpoint(gitURL)
-	if err != nil {
-		return err
-	}
-
+	// Pointers first: a repository without any has no use for an LFS
+	// endpoint, so a non-http(s) remote (a local path) is fine for it.
 	pointers, err := findLFSPointers(scanRoot)
 	if err != nil {
 		return fmt.Errorf("could not scan for LFS pointers: %w", err)
 	}
 	if len(pointers) == 0 {
 		return nil
+	}
+
+	endpoint, err := lfsEndpoint(gitURL)
+	if err != nil {
+		return err
 	}
 
 	logger.Debug().Str("endpoint", endpoint).Int("count", len(pointers)).Msg("resolving LFS pointers")

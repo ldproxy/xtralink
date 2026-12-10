@@ -37,7 +37,7 @@ func Push(appCtx *app.AppContext, sourceRemoteId, targetRemoteId, targetTag stri
 
 	user, password := resolveRemoteCredentials(*target)
 
-	if err := pusher.Push(drivers.PushRequest{
+	if _, err := pusher.Push(drivers.PushRequest{
 		Source: drivers.Remote{
 			ResolvedLocalPath: source.ResolvedLocalPath,
 		},

@@ -40,16 +40,36 @@ func (d *gitDriver) Sync(remote Remote) error {
 	password := strings.TrimSpace(remote.Password)
 
 	auth := gitAuth(user, password)
-	ref := strings.TrimSpace(remote.Tag)
-	if ref == "" {
-		ref = "main"
-	}
+	ref := gitRef(remote)
 
-	if strings.TrimSpace(remote.Path) == "" {
+	if clonesIntoMirror(remote) {
 		return d.syncFullRepo(remote, ref, auth)
 	}
 
 	return d.syncSubpathViaCache(remote, ref, auth)
+}
+
+// clonesIntoMirror reports whether remote's local mirror is the clone
+// itself. A filtered package's must not be: pruning tracked files from a
+// clone leaves unstaged changes that make the next pull fail, so it is
+// cloned into the cache and mirrored from there, like a subpath.
+func clonesIntoMirror(remote Remote) bool {
+	return strings.TrimSpace(remote.Path) == "" && remote.Filter.IsEmpty()
+}
+
+// cloneDir is where Sync keeps the clone of remote.
+func cloneDir(remote Remote) (string, error) {
+	if clonesIntoMirror(remote) {
+		return remote.ResolvedLocalPath, nil
+	}
+	return cacheRepoPath(remote.URL, gitRef(remote))
+}
+
+func gitRef(remote Remote) string {
+	if ref := strings.TrimSpace(remote.Tag); ref != "" {
+		return ref
+	}
+	return "main"
 }
 
 func (d *gitDriver) syncFullRepo(remote Remote, ref string, auth *githttp.BasicAuth) error {
