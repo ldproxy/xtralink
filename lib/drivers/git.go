@@ -220,7 +220,7 @@ func (d *gitDriver) syncOrCloneRepo(repoDir, url, ref string, auth *githttp.Basi
 	}
 
 	localHash, err := resolveLocalRefHash(repo, refName)
-	if err == nil && localHash == remoteHash {
+	if err == nil && localHash == remoteHash && isCheckedOut(repo, refName) {
 		d.markRepoUpdated(repoDir)
 		d.logger.Debug().Str("repo_dir", repoDir).Str("remote_hash", remoteHash.String()).Msg("pull skipped (unchanged)")
 		return false, nil

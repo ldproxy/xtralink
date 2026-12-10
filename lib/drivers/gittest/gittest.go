@@ -48,9 +48,28 @@ func NewRepo(t *testing.T) *Repo {
 // main as one commit.
 func (r *Repo) Commit(files map[string]string) plumbing.Hash {
 	r.t.Helper()
+	return r.CommitOn("main", files)
+}
+
+// CommitOn commits files on branch, which starts at the current commit when
+// it is new, and pushes it.
+func (r *Repo) CommitOn(branch string, files map[string]string) plumbing.Hash {
+	r.t.Helper()
 	wt, err := r.work.Worktree()
 	if err != nil {
 		r.t.Fatalf("worktree: %v", err)
+	}
+	name := plumbing.NewBranchReferenceName(branch)
+	if _, err := r.work.Reference(name, false); err == nil {
+		err = wt.Checkout(&git.CheckoutOptions{Branch: name})
+		if err != nil {
+			r.t.Fatalf("checkout %s: %v", branch, err)
+		}
+	} else if head, err := r.work.Head(); err == nil {
+		err = wt.Checkout(&git.CheckoutOptions{Branch: name, Hash: head.Hash(), Create: true})
+		if err != nil {
+			r.t.Fatalf("create %s: %v", branch, err)
+		}
 	}
 	for rel, content := range files {
 		path := filepath.Join(r.dir, filepath.FromSlash(rel))
@@ -70,11 +89,29 @@ func (r *Repo) Commit(files map[string]string) plumbing.Hash {
 	if err != nil {
 		r.t.Fatalf("commit: %v", err)
 	}
-	err = r.work.Push(&git.PushOptions{RefSpecs: []config.RefSpec{"refs/heads/main:refs/heads/main"}})
+	spec := config.RefSpec("refs/heads/" + branch + ":refs/heads/" + branch)
+	err = r.work.Push(&git.PushOptions{RefSpecs: []config.RefSpec{spec}})
 	if err != nil {
 		r.t.Fatalf("push: %v", err)
 	}
 	return hash
+}
+
+// Tag creates an annotated tag on the last commit and pushes it.
+func (r *Repo) Tag(name string) {
+	r.t.Helper()
+	head, err := r.work.Head()
+	if err != nil {
+		r.t.Fatalf("head: %v", err)
+	}
+	tagger := &object.Signature{Name: "test", Email: "test@example.com", When: time.Now()}
+	if _, err := r.work.CreateTag(name, head.Hash(), &git.CreateTagOptions{Tagger: tagger, Message: name}); err != nil {
+		r.t.Fatalf("tag %s: %v", name, err)
+	}
+	spec := config.RefSpec("refs/tags/" + name + ":refs/tags/" + name)
+	if err := r.work.Push(&git.PushOptions{RefSpecs: []config.RefSpec{spec}}); err != nil {
+		r.t.Fatalf("push tag %s: %v", name, err)
+	}
 }
 
 // TagCommit returns the commit tag name points at in the bare repository,

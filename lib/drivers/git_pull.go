@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
@@ -24,37 +25,112 @@ func pullKeepingLFSContent(repo *git.Repository, ref plumbing.ReferenceName, aut
 	if err != nil {
 		return err
 	}
-
-	pullErr := pullWithReference(repo, ref, auth)
-	return errors.Join(pullErr, resolved.restore())
+	return errors.Join(updateClone(repo, ref, auth), resolved.restore())
 }
 
-// pullWithReference moves the branch back when the pull fails: go-git moves
-// it before it updates the worktree, so a refused worktree update would
-// otherwise leave HEAD ahead of the files.
-func pullWithReference(repo *git.Repository, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
+// updateClone fetches ref and moves the worktree to it, switching to it when
+// the package's branch or tag changed since the clone. It does not use
+// go-git's pull: on a shallow clone that fails with "object not found" once
+// more than one commit arrived, and it moves the branch before it finds out
+// the worktree cannot follow.
+func updateClone(repo *git.Repository, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
+	tracking := ref
+	if ref.IsBranch() {
+		tracking = plumbing.NewRemoteReferenceName("origin", ref.Short())
+	}
+	lastFetched, _ := repo.Reference(tracking, true)
+
+	err := repo.Fetch(&git.FetchOptions{
+		RemoteName: "origin",
+		RefSpecs:   []config.RefSpec{config.RefSpec("+" + ref.String() + ":" + tracking.String())},
+		Depth:      1,
+		Auth:       auth,
+		Tags:       git.NoTags,
+	})
+	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		return fmt.Errorf("fetch %s: %w", ref, err)
+	}
+	fetched, err := repo.Reference(tracking, true)
+	if err != nil {
+		return err
+	}
+	commit := fetched.Hash()
+	if annotated, err := repo.TagObject(commit); err == nil {
+		commit = annotated.Target
+	}
+
 	wt, err := repo.Worktree()
 	if err != nil {
 		return err
 	}
-	head, headErr := repo.Head()
-
-	err = wt.Pull(&git.PullOptions{
-		RemoteName:    "origin",
-		Depth:         1,
-		SingleBranch:  true,
-		ReferenceName: ref,
-		Auth:          auth,
-	})
-	if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
-		return nil
+	if !ref.IsBranch() {
+		return wt.Checkout(&git.CheckoutOptions{Hash: commit})
 	}
-	if headErr == nil {
-		if resetErr := repo.Storer.SetReference(plumbing.NewHashReference(head.Name(), head.Hash())); resetErr != nil {
-			return errors.Join(err, fmt.Errorf("could not move %s back to %s: %w", head.Name(), head.Hash(), resetErr))
+	if _, err := repo.Reference(ref, false); err != nil {
+		return wt.Checkout(&git.CheckoutOptions{Branch: ref, Hash: commit, Create: true})
+	}
+	if !isCheckedOut(repo, ref) {
+		if err := wt.Checkout(&git.CheckoutOptions{Branch: ref}); err != nil {
+			return err
 		}
 	}
-	return err
+
+	local, err := repo.Reference(ref, true)
+	if err != nil {
+		return err
+	}
+	if local.Hash() == commit {
+		return nil
+	}
+	wasFetched := lastFetched != nil && lastFetched.Hash() == local.Hash()
+	if !wasFetched && !reaches(repo, commit, local.Hash()) {
+		return fmt.Errorf("branch %s has commits that are not on origin (%s), push or drop them", ref.Short(), local.Hash())
+	}
+	return wt.Reset(&git.ResetOptions{Commit: commit, Mode: git.MergeReset})
+}
+
+// reaches reports whether target is an ancestor of from, as far as the
+// clone has the history: a shallow clone ends early.
+func reaches(repo *git.Repository, from, target plumbing.Hash) bool {
+	seen := map[plumbing.Hash]bool{}
+	pending := []plumbing.Hash{from}
+	for len(pending) > 0 {
+		hash := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if hash == target {
+			return true
+		}
+		if seen[hash] {
+			continue
+		}
+		seen[hash] = true
+		if commit, err := repo.CommitObject(hash); err == nil {
+			pending = append(pending, commit.ParentHashes...)
+		}
+	}
+	return false
+}
+
+// isCheckedOut reports whether the worktree is on ref: on the branch, or at
+// the commit of the tag.
+func isCheckedOut(repo *git.Repository, ref plumbing.ReferenceName) bool {
+	head, err := repo.Reference(plumbing.HEAD, false)
+	if err != nil {
+		return false
+	}
+	if ref.IsBranch() {
+		return head.Type() == plumbing.SymbolicReference && head.Target() == ref
+	}
+	tag, err := repo.Reference(ref, true)
+	if err != nil {
+		return false
+	}
+	commit := tag.Hash()
+	if annotated, err := repo.TagObject(tag.Hash()); err == nil {
+		commit = annotated.Target
+	}
+	resolvedHead, err := repo.Head()
+	return err == nil && resolvedHead.Hash() == commit
 }
 
 // setAsideFile is an LFS file whose content resolveLFS put in place of its

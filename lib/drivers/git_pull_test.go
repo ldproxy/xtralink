@@ -10,6 +10,7 @@ import (
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/rs/zerolog"
 
 	"github.com/ldproxy/xtralink/lib/drivers/gittest"
@@ -112,5 +113,101 @@ func TestGitSync_LocalChangeFailsWithoutMovingTheBranch(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "dump.gz")); got != "dump" {
 		t.Errorf("dump.gz = %q, want its resolved content", got)
+	}
+}
+
+func TestGitSync_FollowsAChangedBranch(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit(map[string]string{"a.yml": "main"})
+	repo.CommitOn("feature", map[string]string{"a.yml": "feature 1"})
+	repo.CommitOn("feature", map[string]string{"a.yml": "feature 2"})
+	remote := clonedRemote(t, repo)
+
+	remote.Tag = "feature"
+	pullGit(t, remote)
+
+	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "a.yml")); got != "feature 2" {
+		t.Errorf("a.yml = %q, want the tip of feature", got)
+	}
+	clone, _ := git.PlainOpen(remote.ResolvedLocalPath)
+	if head, _ := clone.Reference(plumbing.HEAD, false); head.Target() != plumbing.NewBranchReferenceName("feature") {
+		t.Errorf("HEAD = %v, want the branch feature", head)
+	}
+
+	repo.CommitOn("feature", map[string]string{"a.yml": "feature 3"})
+	pullGit(t, remote)
+	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "a.yml")); got != "feature 3" {
+		t.Errorf("a.yml = %q after the next pull, want feature 3", got)
+	}
+
+	remote.Tag = "main"
+	pullGit(t, remote)
+	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "a.yml")); got != "main" {
+		t.Errorf("a.yml = %q after switching back, want main", got)
+	}
+}
+
+func TestGitSync_PullsSeveralNewCommitsIntoAShallowClone(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit(map[string]string{"a.yml": "1"})
+	remote := clonedRemote(t, repo)
+
+	repo.Commit(map[string]string{"a.yml": "2"})
+	repo.Commit(map[string]string{"a.yml": "3"})
+	pullGit(t, remote)
+	repo.Commit(map[string]string{"a.yml": "4"})
+	repo.Commit(map[string]string{"a.yml": "5"})
+	pullGit(t, remote)
+
+	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "a.yml")); got != "5" {
+		t.Errorf("a.yml = %q, want 5", got)
+	}
+}
+
+func TestGitSync_LocalCommitIsNotOverwritten(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	repo.Commit(map[string]string{"a.yml": "1"})
+	remote := clonedRemote(t, repo)
+	clone, err := git.PlainOpen(remote.ResolvedLocalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolveInPlace(t, filepath.Join(remote.ResolvedLocalPath, "b.yml"), "local")
+	wt, _ := clone.Worktree()
+	if _, err := wt.Add("b.yml"); err != nil {
+		t.Fatal(err)
+	}
+	local, err := wt.Commit("local", &git.CommitOptions{Author: &object.Signature{Name: "t", Email: "t@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo.Commit(map[string]string{"a.yml": "2"})
+	err = NewGitDriver(zerolog.Nop()).Sync(remote)
+
+	if err == nil || !strings.Contains(err.Error(), "not on origin") {
+		t.Fatalf("err = %v, want local commits reported", err)
+	}
+	if head, _ := clone.Head(); head.Hash() != local {
+		t.Errorf("HEAD = %s, want the local commit %s", head.Hash(), local)
+	}
+}
+
+func TestGitSync_FollowsAChangeFromBranchToTag(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	tagged := repo.Commit(map[string]string{"a.yml": "tagged"})
+	repo.Tag("v1")
+	repo.Commit(map[string]string{"a.yml": "later"})
+	remote := clonedRemote(t, repo)
+
+	remote.Tag = "v1"
+	pullGit(t, remote)
+
+	clone, _ := git.PlainOpen(remote.ResolvedLocalPath)
+	if head, _ := clone.Head(); head.Hash() != tagged {
+		t.Errorf("HEAD = %s, want the tagged commit %s", head.Hash(), tagged)
+	}
+	if got := readFile(t, filepath.Join(remote.ResolvedLocalPath, "a.yml")); got != "tagged" {
+		t.Errorf("a.yml = %q, want tagged", got)
 	}
 }
