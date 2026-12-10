@@ -23,8 +23,8 @@ type PushDriver interface {
 	// about itself, read in one go; the zero PublishedImage when it holds
 	// nothing there.
 	Published(target Remote, tag string) (PublishedImage, error)
-	// HasTag reports whether target holds anything under tag.
 	HasTag(target Remote, tag string) (bool, error)
+	Tags(target Remote) ([]string, error)
 }
 
 // SyncBackDriver carries a local change (including deletions) back to the

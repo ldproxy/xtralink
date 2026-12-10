@@ -205,7 +205,11 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	}
 
 	if p.AutoTag {
-		tag = nextCalver(published.Version, opts.Now()).String()
+		existingTags, err := pusher.Tags(target)
+		if err != nil {
+			return err
+		}
+		tag = nextCalver(existingTags, opts.Now()).String()
 		exists, err := pusher.HasTag(target, tag)
 		if err != nil {
 			return err

@@ -99,13 +99,14 @@ func TestAutoTag_UnchangedContentPushesAndPrintsNothing(t *testing.T) {
 	f := newAutoTagFixture(t, "")
 	december := on(2026, time.December, 10)
 	f.release(t, december)
-	// Were a version computed before the comparison, the guard against
-	// existing tags would refuse this one.
-	f.registry.AddIndex(t, "x/pub", "2026.12.101", nil)
 
+	manifestRequests := f.registry.ManifestRequests()
 	var out bytes.Buffer
 	if f.publishTraffic(t, f.appCtx, PublishOptions{Now: december, Stdout: &out}) {
 		t.Error("unchanged content was pushed")
+	}
+	if requests := f.registry.ManifestRequests() - manifestRequests; requests != 1 {
+		t.Errorf("%d manifest requests, want only the one reading latest: no version is computed for unchanged content", requests)
 	}
 	if out.Len() != 0 {
 		t.Errorf("stdout = %q, want nothing for an unchanged publication", out.String())
@@ -130,14 +131,35 @@ func TestAutoTag_EveryMonthStartsAt100(t *testing.T) {
 	f.assertReleased(t, "2027.1.100", f.release(t, on(2027, time.January, 1)))
 }
 
-func TestAutoTag_ForeignVersionOnLatestStartsAt100(t *testing.T) {
-	for _, version := range []string{"empty", "v1.3.0", "2026.12", "2026.012.100", "2027.1.105", "2026.11.140"} {
-		t.Run(version, func(t *testing.T) {
+func TestAutoTag_ForeignTagsStartAt100(t *testing.T) {
+	for _, tag := range []string{"v1.3.0", "2026.12", "2026.012.100", "2027.1.105", "2026.11.140"} {
+		t.Run(tag, func(t *testing.T) {
 			f := newAutoTagFixture(t, "")
-			f.registry.AddIndex(t, "x/pub", "latest", map[string]string{ocispec.AnnotationVersion: version})
+			f.registry.AddIndex(t, "x/pub", tag, nil)
 			f.assertReleased(t, "2026.12.100", f.release(t, on(2026, time.December, 10)))
 		})
 	}
+}
+
+func TestAutoTag_LatestFromAnotherMonthStartsAt100(t *testing.T) {
+	f := newAutoTagFixture(t, "")
+	f.registry.AddIndex(t, "x/pub", "latest", map[string]string{ocispec.AnnotationVersion: "2027.1.105"})
+	f.assertReleased(t, "2026.12.100", f.release(t, on(2026, time.December, 10)))
+}
+
+func TestAutoTag_CountsOnFromTheHighestReleaseWhenLatestWasMovedBack(t *testing.T) {
+	f := newAutoTagFixture(t, "")
+	december := on(2026, time.December, 10)
+	f.release(t, december)
+	for _, content := range []string{"101", "102", "103"} {
+		f.change(t, content)
+		f.release(t, december)
+	}
+	first, _ := f.registry.Resolve("x/pub", "2026.12.100")
+	f.registry.Tag("x/pub", "latest", first)
+
+	f.change(t, "after the rollback")
+	f.assertReleased(t, "2026.12.104", f.release(t, december))
 }
 
 func TestAutoTag_RefusesATagThatAlreadyExists(t *testing.T) {
@@ -145,7 +167,8 @@ func TestAutoTag_RefusesATagThatAlreadyExists(t *testing.T) {
 	december := on(2026, time.December, 10)
 	f.release(t, december)
 	latest, _ := f.registry.Resolve("x/pub", "latest")
-	f.registry.AddIndex(t, "x/pub", "2026.12.101", nil)
+	parallelRelease := f.registry.AddIndex(t, "x/pub", "", nil)
+	f.registry.TagAfterListing("x/pub", "2026.12.101", parallelRelease.Digest)
 	f.change(t, "changed")
 
 	uploads := f.registry.ManifestUploads() + f.registry.BlobUploads()

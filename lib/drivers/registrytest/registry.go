@@ -4,10 +4,12 @@
 package registrytest
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +28,10 @@ type registry struct {
 	blobs     map[digest.Digest][]byte
 	manifests map[digest.Digest]manifest
 	tags      map[string]digest.Digest // "<repository>:<tag>"
+
+	// tagAfterListing is applied to tags right after the next tag list
+	// is served.
+	tagAfterListing map[string]digest.Digest
 
 	blobUploads      int
 	blobDownloads    int
@@ -69,6 +75,8 @@ func newRegistry() *registry {
 		blobs:     map[digest.Digest][]byte{},
 		manifests: map[digest.Digest]manifest{},
 		tags:      map[string]digest.Digest{},
+
+		tagAfterListing: map[string]digest.Digest{},
 	}
 }
 
@@ -102,6 +110,22 @@ func (r *Registry) ManifestRequests() int {
 	return r.manifestRequests
 }
 
+// Tag points repository:tag at d, as moving a tag by hand would.
+func (r *Registry) Tag(repository, tag string, d digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tags[repository+":"+tag] = d
+}
+
+// TagAfterListing points repository:tag at d right after the next tag
+// list of repository is served, as a parallel run would that tags just
+// after another one listed the tags.
+func (r *Registry) TagAfterListing(repository, tag string, d digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tagAfterListing[repository+":"+tag] = d
+}
+
 // Resolve returns the digest repository:tag points at.
 func (r *Registry) Resolve(repository, tag string) (digest.Digest, bool) {
 	r.mu.Lock()
@@ -126,6 +150,8 @@ func (r *registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	case strings.Contains(path, "/blobs/"):
 		_, ref, _ := strings.Cut(path, "/blobs/")
 		r.blob(w, req, digest.Digest(ref))
+	case strings.HasSuffix(path, "/tags/list"):
+		r.listTags(w, strings.TrimSuffix(path, "/tags/list"))
 	case strings.Contains(path, "/manifests/"):
 		repository, ref, _ := strings.Cut(path, "/manifests/")
 		r.manifest(w, req, repository, ref)
@@ -198,6 +224,27 @@ func (r *registry) manifest(w http.ResponseWriter, req *http.Request, repository
 		writeContent(w, req, m.mediaType, d, m.body)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// listTags answers in one page, which the distribution API allows when a
+// client asks for no page size.
+func (r *registry) listTags(w http.ResponseWriter, repository string) {
+	tags := []string{}
+	for key := range r.tags {
+		if tagRepository, tag, _ := strings.Cut(key, ":"); tagRepository == repository {
+			tags = append(tags, tag)
+		}
+	}
+	sort.Strings(tags)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"name": repository, "tags": tags})
+
+	for key, d := range r.tagAfterListing {
+		if strings.HasPrefix(key, repository+":") {
+			r.tags[key] = d
+			delete(r.tagAfterListing, key)
+		}
 	}
 }
 

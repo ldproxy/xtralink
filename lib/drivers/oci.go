@@ -254,6 +254,18 @@ func (d *ociDriver) HasTag(target Remote, tag string) (bool, error) {
 	return true, nil
 }
 
+func (d *ociDriver) Tags(target Remote) ([]string, error) {
+	repo, err := pushTargetRepository(target)
+	if err != nil {
+		return nil, err
+	}
+	tags, err := registry.Tags(context.Background(), repo)
+	if err != nil {
+		return nil, fmt.Errorf("could not list the tags of %s: %w", target.URL, err)
+	}
+	return tags, nil
+}
+
 func pushTargetRepository(target Remote) (*remote.Repository, error) {
 	repository, err := normalizeOCIRepository(target.URL)
 	if err != nil {

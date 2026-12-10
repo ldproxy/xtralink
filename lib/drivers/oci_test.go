@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -189,6 +190,18 @@ func TestOCIHasTag(t *testing.T) {
 		if got, err := driver.HasTag(target, tag); err != nil || got != want {
 			t.Errorf("HasTag(%s) = %v, %v; want %v", tag, got, err, want)
 		}
+	}
+}
+
+func TestOCITags(t *testing.T) {
+	registry := registrytest.New(t)
+	index := registry.AddIndex(t, "x/pub", "1.0", nil)
+	registry.Tag("x/pub", "latest", index.Digest)
+	registry.AddIndex(t, "x/other", "2.0", nil)
+
+	tags, err := NewOCIDriver(zerolog.Nop()).Tags(Remote{URL: "oci://" + registry.Host + "/x/pub"})
+	if err != nil || strings.Join(tags, ",") != "1.0,latest" {
+		t.Errorf("Tags = %v, %v; want 1.0 and latest", tags, err)
 	}
 }
 
