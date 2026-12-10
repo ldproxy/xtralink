@@ -69,9 +69,10 @@ func matchesAny(patterns []string, relPath string) bool {
 }
 
 // PruneMirror removes every file below dir that filter does not select, and
-// the directories left empty by that.
+// the directories left empty by that. A .git directory goes as a whole - a
+// mirror copied from a clone brings it along - while .xtralink is
+// xtralink's own state and is never touched.
 func PruneMirror(dir string, filter Filter) error {
-	var dirs []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -79,35 +80,58 @@ func PruneMirror(dir string, filter Filter) error {
 		if path == dir {
 			return nil
 		}
+		switch {
+		case entry.IsDir() && entry.Name() == ".xtralink":
+			return filepath.SkipDir
+		case entry.IsDir() && entry.Name() == ".git":
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+			return filepath.SkipDir
+		case entry.IsDir():
+			return nil
+		}
+
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
-		rel = filepath.ToSlash(rel)
-		if entry.IsDir() {
-			if alwaysExcluded[entry.Name()] {
-				if err := os.RemoveAll(path); err != nil {
-					return err
-				}
-				return filepath.SkipDir
-			}
-			dirs = append(dirs, path)
-			return nil
-		}
-		if filter.Matches(rel) {
+		if filter.Matches(filepath.ToSlash(rel)) {
 			return nil
 		}
 		return os.Remove(path)
 	})
+	if err == nil {
+		err = removeEmptyDirs(dir)
+	}
 	if err != nil {
 		return fmt.Errorf("could not apply the filter to %s: %w", dir, err)
+	}
+	return nil
+}
+
+// removeEmptyDirs removes the directories below dir that hold no files,
+// leaving dir itself in place.
+func removeEmptyDirs(dir string) error {
+	var dirs []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() && path != dir {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 
 	// Deepest first, so a parent is only looked at once its children are gone.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		if entries, err := os.ReadDir(dirs[i]); err == nil && len(entries) == 0 {
 			if err := os.Remove(dirs[i]); err != nil {
-				return fmt.Errorf("could not apply the filter to %s: %w", dir, err)
+				return err
 			}
 		}
 	}

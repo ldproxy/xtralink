@@ -50,13 +50,15 @@ func TestPruneMirror_KeepsOnlySelectedFiles(t *testing.T) {
 		"drop/c.yml":   "c",
 		".git/HEAD":    "ref",
 		"keep/d/e.yml": "e",
+		// xtralink's own state, when a mirror holds it
+		".xtralink/manifests/x.json": "{}",
 	})
 
 	if err := PruneMirror(dir, Filter{Include: []string{"keep/**"}, Exclude: []string{"**/*.md"}}); err != nil {
 		t.Fatalf("PruneMirror: %v", err)
 	}
 
-	assertFiles(t, dir, "keep/a.yml", "keep/d/e.yml")
+	assertFiles(t, dir, "keep/a.yml", "keep/d/e.yml", ".xtralink/manifests/x.json")
 	for _, gone := range []string{"drop", ".git"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s should be removed, stat err = %v", gone, err)

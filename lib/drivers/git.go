@@ -78,6 +78,9 @@ func gitRef(remote Remote) string {
 }
 
 func (d *gitDriver) syncFullRepo(remote Remote, ref string, auth *githttp.BasicAuth) error {
+	if err := clearCopiedMirror(remote); err != nil {
+		return err
+	}
 	changed, err := d.syncOrCloneRepo(remote.ResolvedLocalPath, remote.URL, ref, auth)
 	if err != nil {
 		return err
@@ -95,6 +98,34 @@ func (d *gitDriver) syncFullRepo(remote Remote, ref string, auth *githttp.BasicA
 		Str("target", remote.ResolvedLocalPath).
 		Msg("synced full repository")
 	return nil
+}
+
+// clearCopiedMirror empties a mirror that an earlier pull built as a copy -
+// back when the package had a path or a filter - so the clone can take its
+// place. Only the files that pull recorded are removed: anything else in
+// the directory still makes the clone refuse it.
+func clearCopiedMirror(remote Remote) error {
+	mirror := remote.ResolvedLocalPath
+	if _, err := os.Stat(mirror); os.IsNotExist(err) {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(mirror, ".git")); !os.IsNotExist(err) {
+		return nil
+	}
+	if remote.ManifestPath == "" {
+		return nil
+	}
+
+	recorded, err := ReadManifest(remote.ManifestPath)
+	if err != nil {
+		return err
+	}
+	for rel := range recorded {
+		if err := os.Remove(filepath.Join(mirror, filepath.FromSlash(rel))); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("could not clear the mirror %s for a clone: %w", mirror, err)
+		}
+	}
+	return removeEmptyDirs(mirror)
 }
 
 func (d *gitDriver) syncSubpathViaCache(remote Remote, ref string, auth *githttp.BasicAuth) error {
