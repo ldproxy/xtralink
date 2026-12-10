@@ -40,10 +40,16 @@ func Pull(appCtx *app.AppContext, pkgId string) error {
 			return fmt.Errorf("remote[%d] driver resolution failed: %w", i, err)
 		}
 
-		if err := driver.Sync(RemoteFor(r)); err != nil {
+		remote := RemoteFor(r)
+		if err := driver.Sync(remote); err != nil {
 			return fmt.Errorf("remote[%d] fetch failed: %w", i, err)
 		}
-		if err := drivers.RecordManifest(RemoteFor(r)); err != nil {
+		if !remote.Filter.IsEmpty() {
+			if err := drivers.PruneMirror(remote.ResolvedLocalPath, remote.Filter); err != nil {
+				return fmt.Errorf("remote[%d]: %w", i, err)
+			}
+		}
+		if err := drivers.RecordManifest(remote); err != nil {
 			return fmt.Errorf("remote[%d]: %w", i, err)
 		}
 	}
@@ -52,7 +58,7 @@ func Pull(appCtx *app.AppContext, pkgId string) error {
 }
 
 // RemoteFor builds the lib/drivers.Remote for a configured Package - shared
-// by Pull and by the pkg:push workflow action's SyncBack.
+// by Pull, Push and Publish.
 func RemoteFor(p app.Package) drivers.Remote {
 	return drivers.Remote{
 		Type:              p.Type,
@@ -64,5 +70,6 @@ func RemoteFor(p app.Package) drivers.Remote {
 		Path:              p.Path,
 		ResolvedLocalPath: p.ResolvedLocalPath,
 		ManifestPath:      p.ResolvedManifestPath,
+		Filter:            p.Filter(),
 	}
 }

@@ -96,7 +96,7 @@ func fsPackage(t *testing.T, id, targetDir string) app.Package {
 // seedMirror creates p's local mirror and fills it with files, standing in
 // for the pkg:pull step a real workflow would have run first - the actions
 // under test require a pulled package and deliberately never pull
-// themselves (s. requireLocalMirror).
+// themselves (s. pkg.RequireLocalMirror).
 func seedMirror(t *testing.T, p app.Package, files map[string]string) {
 	t.Helper()
 	if err := os.MkdirAll(p.ResolvedLocalPath, 0o755); err != nil {

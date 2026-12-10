@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/ldproxy/xtralink/app"
+	"github.com/ldproxy/xtralink/app/pkg"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
 
@@ -46,10 +47,10 @@ func (a *WriteFileAction) Run(ctx *workflows.StepContext) (workflows.StepResult,
 	if err != nil {
 		return workflows.StepResult{}, err
 	}
-	if !SupportsSyncBack(p.Type) {
+	if !pkg.SupportsSyncBack(p.Type) {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file only supports FS/S3 packages, got %s(%s)", pkgId, p.Type)
 	}
-	if err := requireLocalMirror(p); err != nil {
+	if err := pkg.RequireLocalMirror(p); err != nil {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: %w", err)
 	}
 

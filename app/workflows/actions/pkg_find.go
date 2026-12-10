@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/ldproxy/xtralink/app"
+	"github.com/ldproxy/xtralink/app/pkg"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
 
@@ -16,13 +17,13 @@ import (
 // paths, sorted alphabetically for a reproducible order.
 //
 // It does not pull: how fresh the mirror is, is decided by where the
-// workflow puts its pkg:pull step (s. requireLocalMirror).
+// workflow puts its pkg:pull step (s. pkg.RequireLocalMirror).
 func findMatches(appCtx *app.AppContext, pkgId, pattern string) ([]string, error) {
 	p, err := appCtx.Settings.GetPackage(pkgId)
 	if err != nil {
 		return nil, err
 	}
-	if err := requireLocalMirror(p); err != nil {
+	if err := pkg.RequireLocalMirror(p); err != nil {
 		return nil, err
 	}
 

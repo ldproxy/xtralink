@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ldproxy/xtralink/app"
+	"github.com/ldproxy/xtralink/app/pkg"
 	"github.com/ldproxy/xtralink/app/workflows/actions"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
@@ -272,7 +273,7 @@ func validateSyncBackPackageRef(appCtx *app.AppContext, params map[string]any, k
 	if err != nil {
 		return err
 	}
-	if !actions.SupportsSyncBack(p.Type) {
+	if !pkg.SupportsSyncBack(p.Type) {
 		return fmt.Errorf("%q references package %q of type %q - only FS/S3 packages support sync-back", key, v, p.Type)
 	}
 	return nil

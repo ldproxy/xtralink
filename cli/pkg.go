@@ -10,7 +10,7 @@ import (
 
 type Pkg struct {
 	Pull    PullCmd    `cmd:"" help:"Synchronize packages"`
-	Push    PushCmd    `cmd:"" help:"Push a package to an OCI registry"`
+	Push    PushCmd    `cmd:"" help:"Carry the local changes of an FS/S3 package back to its remote"`
 	Inspect InspectCmd `cmd:"" help:"Inspect one package and print analysis as JSON"`
 }
 
@@ -28,29 +28,15 @@ func (c *PullCmd) Run(appCtx *app.AppContext) error {
 }
 
 type PushCmd struct {
-	SourceRemoteId string `arg:"" name:"source" help:"Source package id" required:""`
-	TargetRemoteId string `arg:"" name:"target" help:"Target package id" required:""`
-	TargetTag      string `arg:"" name:"tag" help:"Target OCI artifact tag" required:""`
-	NoSync         bool   `short:"n" help:"Do not synchronize the source package"`
+	Id string `arg:"" help:"Package id" required:""`
 }
 
-func (c *PushCmd) Run(root *CLI, appCtx *app.AppContext) error {
-	if err := pkg.Push(appCtx, c.SourceRemoteId, c.TargetRemoteId, c.TargetTag, c.NoSync); err != nil {
-		appCtx.Logger.Error().
-			Err(err).
-			Str("config", root.Config).
-			Str("source_remote_id", c.SourceRemoteId).
-			Str("target_remote_id", c.TargetRemoteId).
-			Str("target_tag", c.TargetTag).
-			Msg("push failed")
+func (c *PushCmd) Run(appCtx *app.AppContext) error {
+	if err := pkg.Push(appCtx, c.Id); err != nil {
+		appCtx.Logger.Error().Err(err).Str("id", c.Id).Msg("push failed")
 		return err
 	}
 	return nil
-}
-
-func (c *PushCmd) Help() string {
-	//return "Examples:\n xtralink pkg push my-package-id example.com/repo/image:tag"
-	return "Example: xtralink pkg push my-package-id example.com/repo/image:tag"
 }
 
 type InspectCmd struct {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ldproxy/xtralink/app"
+	"github.com/ldproxy/xtralink/app/pkg"
 )
 
 // fileTransfer is the part pkg:mv_file and pkg:cp_file share: a file at
@@ -48,14 +49,14 @@ func resolveFileTransfer(action string, appCtx *app.AppContext, params map[strin
 	if err != nil {
 		return t, err
 	}
-	if (modifiesSource && !SupportsSyncBack(fromPkg.Type)) || !SupportsSyncBack(toPkg.Type) {
+	if (modifiesSource && !pkg.SupportsSyncBack(fromPkg.Type)) || !pkg.SupportsSyncBack(toPkg.Type) {
 		return t, fmt.Errorf("%s only supports FS/S3 packages as %s, got from=%s(%s) to=%s(%s)",
 			action, syncBackRoles(modifiesSource), t.fromId, fromPkg.Type, t.toId, toPkg.Type)
 	}
-	if err := requireLocalMirror(fromPkg); err != nil {
+	if err := pkg.RequireLocalMirror(fromPkg); err != nil {
 		return t, fmt.Errorf("%s: from: %w", action, err)
 	}
-	if err := requireLocalMirror(toPkg); err != nil {
+	if err := pkg.RequireLocalMirror(toPkg); err != nil {
 		return t, fmt.Errorf("%s: to: %w", action, err)
 	}
 

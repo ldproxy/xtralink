@@ -5,27 +5,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
-
-// SupportsSyncBack reports whether pkgType may be used as a package that is
-// synced back to its remote (pkg:mv_file's from/to, pkg:push's pkg) - only
-// FS and S3 have a SyncBack implementation; GIT and OCI are a deliberate
-// non-goal, not a gap (s. lib/drivers/driver.go's SyncBackDriver doc
-// comment). Exported so app/workflows.Validate can reject a GIT/OCI
-// reference before a workflow ever runs, not just when the action itself
-// hits it.
-func SupportsSyncBack(pkgType string) bool {
-	switch strings.ToUpper(strings.TrimSpace(pkgType)) {
-	case "FS", "S3":
-		return true
-	default:
-		return false
-	}
-}
 
 // MvFileAction implements "pkg:mv_file": moves a single file from one
 // package's local mirror to another's, deleting the source. Both mirrors
