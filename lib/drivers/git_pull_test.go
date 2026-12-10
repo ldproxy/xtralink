@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/rs/zerolog"
 
 	"github.com/ldproxy/xtralink/lib/drivers/gittest"
@@ -23,7 +24,7 @@ func clonedRemote(t *testing.T, repo *gittest.Repo) Remote {
 	remote := Remote{ID: "src", Type: "GIT", URL: repo.URL, Tag: "main", ResolvedLocalPath: filepath.Join(t.TempDir(), "src"), ManifestPath: filepath.Join(t.TempDir(), "src.json")}
 	// Cloned directly: a pull would resolve the pointers, and the test
 	// repositories have no LFS server.
-	if err := cloneWithRefFallback(repo.URL, remote.ResolvedLocalPath, "main", nil); err != nil {
+	if err := cloneRepo(repo.URL, remote.ResolvedLocalPath, plumbing.NewBranchReferenceName("main"), nil); err != nil {
 		t.Fatal(err)
 	}
 	return remote
@@ -80,7 +81,7 @@ func TestGitPull_ChangedLFSFileGetsItsNewPointer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pullWithRefFallback(clone, "main", nil); err != nil {
+	if err := pullKeepingLFSContent(clone, plumbing.NewBranchReferenceName("main"), nil); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
 

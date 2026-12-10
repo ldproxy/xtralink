@@ -189,8 +189,13 @@ func (d *gitDriver) syncOrCloneRepo(repoDir, url, ref string, auth *githttp.Basi
 		if err := os.MkdirAll(filepath.Dir(repoDir), 0o755); err != nil {
 			return false, fmt.Errorf("could not create parent directory for %s: %w", repoDir, err)
 		}
-		if err := cloneWithRefFallback(url, repoDir, ref, auth); err != nil {
+		_, refName, err := d.resolveRemoteRef(url, ref, auth)
+		if err != nil {
 			return false, err
+		}
+		err = withGitRetries(d.logger, "git clone of "+url, func() error { return cloneRepo(url, repoDir, refName, auth) })
+		if err != nil {
+			return false, fmt.Errorf("git clone of %s (%s) failed: %w", url, refName, err)
 		}
 		d.markRepoUpdated(repoDir)
 		return true, nil
@@ -209,9 +214,9 @@ func (d *gitDriver) syncOrCloneRepo(repoDir, url, ref string, auth *githttp.Basi
 		return false, err
 	}
 
-	remoteHash, refName, err := resolveRemoteRefHash(url, ref, auth)
+	remoteHash, refName, err := d.resolveRemoteRef(url, ref, auth)
 	if err != nil {
-		return false, fmt.Errorf("could not resolve remote ref hash: %w", err)
+		return false, err
 	}
 
 	localHash, err := resolveLocalRefHash(repo, refName)
@@ -221,7 +226,8 @@ func (d *gitDriver) syncOrCloneRepo(repoDir, url, ref string, auth *githttp.Basi
 		return false, nil
 	}
 
-	if err := pullWithRefFallback(repo, ref, auth); err != nil {
+	err = withGitRetries(d.logger, "git pull of "+url, func() error { return pullKeepingLFSContent(repo, refName, auth) })
+	if err != nil {
 		return false, fmt.Errorf("git pull failed in %s: %w", repoDir, err)
 	}
 
@@ -240,6 +246,19 @@ func (d *gitDriver) markRepoUpdated(repoDir string) {
 	d.mu.Lock()
 	d.updatedRepos[repoDir] = true
 	d.mu.Unlock()
+}
+
+func (d *gitDriver) resolveRemoteRef(url, ref string, auth *githttp.BasicAuth) (plumbing.Hash, plumbing.ReferenceName, error) {
+	var hash plumbing.Hash
+	var refName plumbing.ReferenceName
+	err := withGitRetries(d.logger, "listing the refs of "+url, func() (err error) {
+		hash, refName, err = resolveRemoteRefHash(url, ref, auth)
+		return err
+	})
+	if err != nil {
+		return plumbing.ZeroHash, "", fmt.Errorf("could not resolve %q in %s: %w", ref, url, err)
+	}
+	return hash, refName, nil
 }
 
 func resolveRemoteRefHash(url, ref string, auth *githttp.BasicAuth) (plumbing.Hash, plumbing.ReferenceName, error) {
@@ -310,42 +329,18 @@ func gitAuth(user, password string) *githttp.BasicAuth {
 	}
 }
 
-func cloneWithRefFallback(url, repoDir, ref string, auth *githttp.BasicAuth) error {
-	if err := os.MkdirAll(filepath.Dir(repoDir), 0o755); err != nil {
-		return fmt.Errorf("could not create parent directory for clone target: %w", err)
+// cloneRepo clones ref into repoDir, which must be missing or empty. A
+// failed clone leaves it that way, so it can be retried.
+func cloneRepo(url, repoDir string, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
+	if entries, err := os.ReadDir(repoDir); err == nil && len(entries) > 0 {
+		return fmt.Errorf("clone target directory is not empty: %s", repoDir)
 	}
-
-	if _, err := os.Stat(repoDir); err == nil {
-		entries, readErr := os.ReadDir(repoDir)
-		if readErr != nil {
-			return fmt.Errorf("could not inspect clone target directory: %w", readErr)
-		}
-		if len(entries) > 0 {
-			return fmt.Errorf("clone target directory is not empty: %s", repoDir)
-		}
-	}
-
-	err := cloneWithReference(url, repoDir, plumbing.NewBranchReferenceName(ref), auth)
-	if err == nil {
-		return nil
-	}
-
-	errTag := cloneWithReference(url, repoDir, plumbing.NewTagReferenceName(ref), auth)
-	if errTag == nil {
-		return nil
-	}
-
-	return fmt.Errorf("git clone failed for ref %q as branch (%v) and tag (%v)", ref, err, errTag)
-}
-
-func cloneWithReference(url, repoDir string, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
 	_, err := git.PlainClone(repoDir, false, &git.CloneOptions{
 		URL:           url,
 		Depth:         1,
 		SingleBranch:  true,
 		ReferenceName: ref,
 		Auth:          auth,
-		Progress:      nil,
 	})
 	return err
 }

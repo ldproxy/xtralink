@@ -19,28 +19,14 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
-func pullWithRefFallback(repo *git.Repository, ref string, auth *githttp.BasicAuth) error {
+func pullKeepingLFSContent(repo *git.Repository, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
 	resolved, err := setAsideResolvedLFS(repo)
 	if err != nil {
 		return err
 	}
 
-	pullErr := pullBranchOrTag(repo, ref, auth)
+	pullErr := pullWithReference(repo, ref, auth)
 	return errors.Join(pullErr, resolved.restore())
-}
-
-func pullBranchOrTag(repo *git.Repository, ref string, auth *githttp.BasicAuth) error {
-	branchErr := pullWithReference(repo, plumbing.NewBranchReferenceName(ref), auth)
-	if branchErr == nil {
-		return nil
-	}
-
-	tagErr := pullWithReference(repo, plumbing.NewTagReferenceName(ref), auth)
-	if tagErr == nil {
-		return nil
-	}
-
-	return fmt.Errorf("pull failed for ref %q as branch (%v) and tag (%v)", ref, branchErr, tagErr)
 }
 
 // pullWithReference moves the branch back when the pull fails: go-git moves
