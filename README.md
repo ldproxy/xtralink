@@ -46,15 +46,25 @@ packages: # sources only
     localPath: "..." # optional, target path relative to targetDir (default: id)
     include: ["..."] # optional, s. Filters
     exclude: ["..."] # optional, s. Filters
+    format: xtrapkg|artifact|image # optional, OCI only (default: xtrapkg), s. OCI
 
 publications:
   - id: "..." # unique, also among package ids
-    from: "..." # id of a package
     to: "..." # OCI repository, e.g. oci://ghcr.io/my-org/bplan
     tag: "..." # optional (default: latest)
+    alsoTag: ["..."] # optional, more tags for the same image
+    gitTag: true # optional, needs at least one GIT source
+    # either one package ...
+    from: "..." # id of a package
     include: ["..."] # optional, s. Filters
     exclude: ["..."] # optional, s. Filters
-    gitTag: true # optional, only for GIT packages
+    # ... or several, merged in order
+    sources:
+      - from: "..." # id of a package
+        path: "..." # optional, directory of the package's mirror to start at
+        include: ["..."] # optional, relative to path
+        exclude: ["..."] # optional, relative to path
+        into: "..." # optional, directory of the image to put the files in
 ```
 
 ### Important fields
@@ -102,7 +112,7 @@ so variables can be defined there without shell `export` commands.
 
 ## Filters
 
-Packages and publications take the same two optional lists of
+Packages and publication sources take the same two optional lists of
 [doublestar](https://github.com/bmatcuk/doublestar) globs, matched against slash-separated paths
 relative to the content root (after `path`):
 
@@ -114,7 +124,7 @@ relative to the content root (after `path`):
 
 On a package, the filters restrict what lands in the local mirror: whatever else is in it is deleted.
 That is why a filtered package's mirror may not be `targetDir` itself or contain another package's mirror.
-On a publication, they restrict what goes into the image.
+On a publication source, they restrict what of it goes into the image.
 
 Symlinks are published and pulled as symlinks. One pointing outside the content is an error.
 
@@ -143,7 +153,35 @@ packages:
     localPath: config/synced/oci-example-repo
 ```
 
-OCI packages can be images published by `xtralink publish`, as well as older images with a zip layer.
+`format` says what kind of image the package is:
+
+- `xtrapkg` (default): an image published by `xtralink publish`, or an older one with a zip layer.
+- `artifact`: any artifact, pulled like `oras pull` followed by `tar -xzf *.tar.gz`. A layer
+  titled `*.tar.gz`, `*.tgz` or `*.tar` is unpacked into the content root, a directory pushed by
+  `oras push` is unpacked under its title, and any other layer is written as a file named by its
+  title. A layer without a title is unpacked if its media type is a tar, and an error otherwise.
+- `image`: a container image, pulled as its root filesystem like `crane export`. The layers are
+  applied in order, honouring whiteouts. From a multi-platform image, `linux/<this machine's
+  architecture>` is taken, else `linux/amd64`. An absolute symlink in the image is rewritten to the
+  relative one reaching the same file inside the image.
+
+`path` and the filters apply to the pulled content as for any package, e.g. to take one directory
+out of a large image:
+
+```yaml
+packages:
+  - type: OCI
+    id: xs-proj
+    format: image
+    url: oci://docker.example.net/xtraserver-cloud/xtraserver
+    tag: latest
+    path: opt/xtraserver/share/proj
+```
+
+`artifact` and `image` content is cached by manifest digest: an image that has not changed is
+neither downloaded nor unpacked again. No format extracts anything outside its content root,
+including through symlinks.
+
 Like docker, a registry on `localhost` or a loopback address is tried over HTTPS first (a self-signed
 certificate is accepted) and over plain HTTP when that fails.
 
@@ -214,7 +252,7 @@ xtralink pkg push inbox
 
 ## Publish command (`publish`)
 
-`publish` builds an OCI image from a package's local mirror and pushes it to the publication's
+`publish` builds an OCI image from the local mirrors of packages and pushes it to the publication's
 `to` repository. Different publications can publish different parts of the same package.
 
 ```yaml
@@ -241,27 +279,82 @@ xtralink publish bplan --tag 1.4.1
 xtralink publish --no-sync  # use the existing mirrors, do not pull
 ```
 
-- The source packages are pulled first, each once, however many publications share it.
+- The packages published from are pulled first, each once, however many publications and sources share it.
 - `--tag` overrides the configured `tag`.
 - The image is an index over an `amd64` and an `arm64` image with artifact type
-  `application/vnd.iide.xtrapkg`, holding exactly the filtered files as one tar+gzip layer.
+  `application/vnd.iide.xtrapkg`, holding exactly the selected files as one tar+gzip layer.
+
+### Merging several packages
+
+With `sources`, one image is assembled from several packages, replacing `cp -r` sequences:
+
+```yaml
+publications:
+  - id: xs-nav-wfs
+    to: oci://oci.example.net/hgdo/config/xs-nav-wfs
+    tag: next
+    sources: # applied in order, later wins on the same file
+      - from: xs-nav-wfs-base
+        path: opt/xtraserver/projects/AAA-Suite
+        include: [config/**, www/**]
+      - from: xs-base
+        path: opt/xtraserver/share
+        include: [schema/**]
+        into: www
+      - from: xs-nav-wfs-config
+        include: [config/**, custom-config/**, proj/**, www/schema/**]
+```
+
+- `path` is the directory of the package's mirror a source starts at; its filters are relative to it.
+- `into` is the directory of the image its files go to.
+- A file from a later source replaces the same file from an earlier one. A file in one source
+  where an earlier one has a directory (or the reverse) is an error naming both sources.
+- `from` with `include`/`exclude` on the publication is shorthand for a single source.
+
+[docs/examples/merge.md](docs/examples/merge.md) translates two complete merge tasks.
+
+### Extra tags
+
+`alsoTag` (or `--also-tag`, repeatable, which replaces the configured list) tags the pushed image
+under more names. The image is uploaded once; the extra tags only point at it.
+
+### Skip unchanged
+
+Every published index carries the annotation `de.ii.xtralink.content-digest`: a sha256 over the
+published files - their paths, modes and contents (or symlink targets), not their timestamps - so
+the same content checked out again has the same digest.
+
+`--skip-unchanged` compares it with the image under `--since` (default: the tag being published).
+If they are equal, nothing is pushed - no tag, no extra tags, no git tag - and `publish` logs that the
+publication is unchanged and which tag it was compared with. A missing tag, or an image without the
+annotation, counts as changed. The comparison costs no upload.
+
+A release that is only published when something changed:
+
+```bash
+xtralink publish xs-nav-wfs --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
+```
+
+A hotfix of an older line must not pass `--also-tag latest`: `latest` would move back to the older line.
 
 ### Git tags
 
-With `gitTag: true`, after the image is pushed, the commit that was pulled is tagged
-`<publication id>/<tag>` (e.g. `bplan/1.4.0`), with the image digest in the tag message,
-and the tag is pushed to the package's remote with the package's credentials.
+With `gitTag: true`, after the image is pushed, the commit that was pulled of every `GIT` source is
+tagged `<publication id>/<tag>` (e.g. `bplan/1.4.0`), with the image digest in the tag message,
+and the tag is pushed to that package's remote with the package's credentials.
 
-- Only for publications from a `GIT` package, and never for the tag `latest`.
+- Only for publications with at least one `GIT` source, and never for the tag `latest`.
+- Only the main tag is used, never the `alsoTag` ones.
 - A tag of that name already on the same commit counts as success; on another commit it is an
   error, reported before the image is pushed. Tags are never force-pushed.
 
 ## Useful paths and test commands
 
-Git cache directory:
+Git and OCI cache directories:
 
 ```bash
 echo "$TMPDIR"xtralink-cache/git
+echo "$TMPDIR"xtralink-cache/oci
 ```
 
 Run integration tests in drivers package:
