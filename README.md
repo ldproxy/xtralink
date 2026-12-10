@@ -112,8 +112,11 @@ relative to the content root (after `path`):
 `*` stays within one path segment, `**` spans any number of them.
 `.git` and `.xtralink` directories are always left out of anything published, whatever the filters say.
 
-On a package, the filters restrict what lands in the local mirror. On a publication, they restrict
-what goes into the image.
+On a package, the filters restrict what lands in the local mirror: whatever else is in it is deleted.
+That is why a filtered package's mirror may not be `targetDir` itself or contain another package's mirror.
+On a publication, they restrict what goes into the image.
+
+Symlinks are published and pulled as symlinks. One pointing outside the content is an error.
 
 ## Examples by type
 
@@ -141,7 +144,8 @@ packages:
 ```
 
 OCI packages can be images published by `xtralink publish`, as well as older images with a zip layer.
-A registry on `localhost` or a loopback address is accessed over plain HTTP.
+Like docker, a registry on `localhost` or a loopback address is tried over HTTPS first (a self-signed
+certificate is accepted) and over plain HTTP when that fails.
 
 ### S3
 
