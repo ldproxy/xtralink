@@ -26,15 +26,24 @@ type registry struct {
 	blobs     map[digest.Digest][]byte
 	manifests map[digest.Digest]manifest
 	tags      map[string]digest.Digest // "<repository>:<tag>"
+
+	blobUploads     int
+	blobDownloads   int
+	manifestUploads int
+}
+
+// Registry is a running in-memory registry whose traffic a test can count
+// and whose content it can fill directly. Host is its "host:port".
+type Registry struct {
+	Host string
+	*registry
 }
 
 // Start serves an empty registry over plain HTTP on a loopback address and
 // returns its "host:port".
 func Start(t *testing.T) string {
 	t.Helper()
-	server := httptest.NewServer(newRegistry())
-	t.Cleanup(server.Close)
-	return strings.TrimPrefix(server.URL, "http://")
+	return New(t).Host
 }
 
 // StartTLS is Start over HTTPS, with a self-signed certificate.
@@ -45,12 +54,51 @@ func StartTLS(t *testing.T) string {
 	return strings.TrimPrefix(server.URL, "https://")
 }
 
+// New is Start for tests that look at the registry itself.
+func New(t *testing.T) *Registry {
+	t.Helper()
+	registry := newRegistry()
+	server := httptest.NewServer(registry)
+	t.Cleanup(server.Close)
+	return &Registry{Host: strings.TrimPrefix(server.URL, "http://"), registry: registry}
+}
+
 func newRegistry() *registry {
 	return &registry{
 		blobs:     map[digest.Digest][]byte{},
 		manifests: map[digest.Digest]manifest{},
 		tags:      map[string]digest.Digest{},
 	}
+}
+
+// BlobUploads counts the blobs pushed over HTTP.
+func (r *Registry) BlobUploads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blobUploads
+}
+
+// BlobDownloads counts the blobs fetched over HTTP.
+func (r *Registry) BlobDownloads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blobDownloads
+}
+
+// ManifestUploads counts the manifests and indexes put over HTTP - the
+// puts that only tag one included.
+func (r *Registry) ManifestUploads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.manifestUploads
+}
+
+// Resolve returns the digest repository:tag points at.
+func (r *Registry) Resolve(repository, tag string) (digest.Digest, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	d, ok := r.tags[repository+":"+tag]
+	return d, ok
 }
 
 func (r *registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -95,6 +143,7 @@ func (r *registry) upload(w http.ResponseWriter, req *http.Request, path string)
 			return
 		}
 		r.blobs[expected] = body
+		r.blobUploads++
 		w.Header().Set("Location", fmt.Sprintf("/v2/%s/blobs/%s", repository, expected))
 		w.WriteHeader(http.StatusCreated)
 	default:
@@ -108,6 +157,9 @@ func (r *registry) blob(w http.ResponseWriter, req *http.Request, d digest.Diges
 		http.NotFound(w, req)
 		return
 	}
+	if req.Method == http.MethodGet {
+		r.blobDownloads++
+	}
 	writeContent(w, req, "application/octet-stream", d, body)
 }
 
@@ -119,11 +171,8 @@ func (r *registry) manifest(w http.ResponseWriter, req *http.Request, repository
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		d := digest.FromBytes(body)
-		r.manifests[d] = manifest{mediaType: req.Header.Get("Content-Type"), body: body}
-		if _, err := digest.Parse(ref); err != nil {
-			r.tags[repository+":"+ref] = d
-		}
+		r.manifestUploads++
+		d := r.storeManifest(repository, ref, req.Header.Get("Content-Type"), body)
 		w.Header().Set("Docker-Content-Digest", d.String())
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodGet, http.MethodHead:
@@ -140,6 +189,17 @@ func (r *registry) manifest(w http.ResponseWriter, req *http.Request, repository
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// storeManifest keeps body under its digest and, when ref is a tag rather
+// than a digest, tags it in repository.
+func (r *registry) storeManifest(repository, ref, mediaType string, body []byte) digest.Digest {
+	d := digest.FromBytes(body)
+	r.manifests[d] = manifest{mediaType: mediaType, body: body}
+	if _, err := digest.Parse(ref); err != nil && ref != "" {
+		r.tags[repository+":"+ref] = d
+	}
+	return d
 }
 
 func writeContent(w http.ResponseWriter, req *http.Request, mediaType string, d digest.Digest, body []byte) {
