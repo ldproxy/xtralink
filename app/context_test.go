@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/ldproxy/xtralink/lib/jobs"
@@ -45,4 +47,39 @@ func TestNewLocker_RedisNodesUsesRedisLocker(t *testing.T) {
 	if _, ok := newLocker(settings).(*lock.RedisLocker); !ok {
 		t.Errorf("expected a *lock.RedisLocker when settings.redis is configured")
 	}
+}
+
+// Logs go to stderr: stdout is for command output that scripts read, like
+// the versions publish prints.
+func TestNewAppContext_LogsToStderr(t *testing.T) {
+	for _, version := range []string{"1.0.0", "DEV"} {
+		t.Run(version, func(t *testing.T) {
+			stdout, stderr := captureStdStreams(t, func() {
+				NewAppContext("xtralink", version, 0, &Settings{}).Logger.Info().Msg("a log line")
+			})
+			if strings.Contains(stdout, "a log line") || !strings.Contains(stderr, "a log line") {
+				t.Errorf("stdout %q, stderr %q: the log line belongs on stderr only", stdout, stderr)
+			}
+		})
+	}
+}
+
+func captureStdStreams(t *testing.T, run func()) (stdout, stderr string) {
+	t.Helper()
+	dir := t.TempDir()
+	out, err := os.Create(dir + "/stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errOut, err := os.Create(dir + "/stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStdout, realStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = out, errOut
+	defer func() { os.Stdout, os.Stderr = realStdout, realStderr }()
+	run()
+	outBytes, _ := os.ReadFile(out.Name())
+	errBytes, _ := os.ReadFile(errOut.Name())
+	return string(outBytes), string(errBytes)
 }

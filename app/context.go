@@ -43,13 +43,13 @@ func NewAppContext(name string, version string, verbosity uint, settings *Settin
 	}
 
 	var logger zerolog.Logger
-	var out io.Writer = zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339}
+	var out io.Writer = zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339}
 
 	if isDev {
 		logger = zerolog.New(out).Level(logLevel).With().Timestamp().Caller().Logger()
 	} else {
 		zerolog.TimeFieldFormat = zerolog.TimeFormatUnixMs
-		logger = zerolog.New(os.Stdout).Level(logLevel).With().Timestamp().Logger()
+		logger = zerolog.New(os.Stderr).Level(logLevel).With().Timestamp().Logger()
 	}
 
 	c := AppContext{
