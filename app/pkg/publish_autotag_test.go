@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -286,6 +287,27 @@ func TestAutoTag_PublishingAllAppliesTagOptionsToTheOthersOnly(t *testing.T) {
 	}
 	if !strings.Contains(f.log.String(), `"publication":"pub","ignored":["--tag","--skip-unchanged"]`) {
 		t.Errorf("the log should say which options the autoTag publication ignores: %s", f.log)
+	}
+}
+
+type brokenStdout struct{}
+
+func (brokenStdout) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+func TestPublish_AFailedStdoutWriteNeitherFailsNorStopsReleases(t *testing.T) {
+	f := newAutoTagFixture(t, `  - id: second
+    from: configs
+    to: oci://`+rt.New(t).Host+`/x/second
+    tag: "1.0"
+`)
+	if err := Publish(f.appCtx, PublishOptions{Now: on(2026, time.December, 10), Stdout: brokenStdout{}}); err != nil {
+		t.Fatalf("a pushed release failed over its stdout line: %v", err)
+	}
+	if strings.Count(f.log.String(), `"message":"published"`) != 2 {
+		t.Error("the publication after the failed write was not published")
+	}
+	if strings.Count(f.log.String(), `"error":"stdout closed"`) != 2 {
+		t.Errorf("each failed write should be logged: %s", f.log)
 	}
 }
 

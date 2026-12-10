@@ -279,8 +279,12 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		Str("content_digest", content.ContentDigest.String()).
 		Int("git_tags", len(gitTags)).
 		Msg("published")
-	_, err = fmt.Fprintf(opts.Stdout, "%s %s\n", p.Id, tag)
-	return err
+	// The release is out by now; a lost line must not fail it or stop the
+	// publications after it.
+	if _, err := fmt.Fprintf(opts.Stdout, "%s %s\n", p.Id, tag); err != nil {
+		appCtx.Logger.Error().Err(err).Str("publication", p.Id).Str("version", tag).Msg("could not print the released version")
+	}
+	return nil
 }
 
 // checkStillOurs catches what the existing-tag guard cannot: a parallel run
