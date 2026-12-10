@@ -26,10 +26,10 @@ func Push(appCtx *app.AppContext, pkgId string) error {
 		return err
 	}
 	if !SupportsSyncBack(p.Type) {
-		return fmt.Errorf("pkg:push only supports FS/S3 packages, got %s(%s)", pkgId, p.Type)
+		return fmt.Errorf("only FS/S3 packages can be pushed, got %s(%s)", pkgId, p.Type)
 	}
 	if err := RequireLocalMirror(p); err != nil {
-		return fmt.Errorf("pkg:push: %w", err)
+		return err
 	}
 
 	driver, err := appCtx.Drivers.SyncBackFor(p.Type)
@@ -37,7 +37,7 @@ func Push(appCtx *app.AppContext, pkgId string) error {
 		return err
 	}
 	if err := driver.SyncBack(RemoteFor(*p)); err != nil {
-		return fmt.Errorf("pkg:push: could not sync %q back: %w", pkgId, err)
+		return fmt.Errorf("could not sync %q back: %w", pkgId, err)
 	}
 	return nil
 }

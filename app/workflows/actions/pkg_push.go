@@ -24,7 +24,7 @@ func (a *PushAction) Run(ctx *workflows.StepContext) (workflows.StepResult, erro
 	}
 
 	if err := pkg.Push(a.AppCtx, pkgId); err != nil {
-		return workflows.StepResult{}, err
+		return workflows.StepResult{}, fmt.Errorf("pkg:push: %w", err)
 	}
 	return workflows.Success(), nil
 }

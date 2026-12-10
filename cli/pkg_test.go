@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alecthomas/kong"
@@ -37,7 +38,8 @@ func pushTestContext(t *testing.T) *app.AppContext {
 }
 
 // "pkg push" on the command line and "pkg:push" in a workflow are one
-// operation: same effect, same errors.
+// operation: same effect, same errors - the action only names itself in
+// front of them.
 func TestPkgPushCmd_BehavesLikeThePkgPushAction(t *testing.T) {
 	appCtx := pushTestContext(t)
 	files, _ := appCtx.Settings.GetPackage("files")
@@ -53,8 +55,11 @@ func TestPkgPushCmd_BehavesLikeThePkgPushAction(t *testing.T) {
 			cmdErr := (&PushCmd{Id: id}).Run(appCtx)
 			_, actionErr := action.Run(&workflows.StepContext{Params: map[string]any{"pkg": id}})
 
-			if (cmdErr == nil) != (actionErr == nil) || (cmdErr != nil && cmdErr.Error() != actionErr.Error()) {
+			if (cmdErr == nil) != (actionErr == nil) || (cmdErr != nil && "pkg:push: "+cmdErr.Error() != actionErr.Error()) {
 				t.Errorf("pkg push returned %v, pkg:push returned %v", cmdErr, actionErr)
+			}
+			if cmdErr != nil && strings.Contains(cmdErr.Error(), "pkg:push") {
+				t.Errorf("pkg push error %q should not speak of the workflow action", cmdErr)
 			}
 		})
 	}
