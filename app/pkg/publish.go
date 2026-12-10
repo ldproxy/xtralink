@@ -112,7 +112,7 @@ func checkOptionsFor(p app.Publication, opts PublishOptions) error {
 	if tag == "" {
 		return errors.New("no tag: set tag in the config or pass --tag")
 	}
-	if opts.Since != "" && !opts.SkipUnchanged && !p.SkipUnchanged {
+	if opts.Since != "" && !opts.SkipUnchanged && !p.SkipsUnchanged() {
 		return errors.New("--since only applies with --skip-unchanged")
 	}
 	if p.GitTag && opts.Tag != "" {
@@ -188,8 +188,7 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	target := drivers.Remote{URL: p.To, User: user, Password: password}
 
 	var published drivers.PublishedImage
-	if opts.SkipUnchanged || p.SkipUnchanged {
-		since := cmp.Or(opts.Since, p.Since, tag)
+	if since, skipsUnchanged := unchangedComparison(p, opts, tag); skipsUnchanged {
 		published, err = pusher.Published(target, since)
 		if err != nil {
 			return err
@@ -206,8 +205,6 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	}
 
 	if p.AutoTag {
-		// autoTag implies skipUnchanged since latest, so published is the
-		// release on latest.
 		tag = nextCalver(published.Version, opts.Now()).String()
 		exists, err := pusher.HasTag(target, tag)
 		if err != nil {
@@ -256,17 +253,38 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 	return err
 }
 
+// unchangedComparison tells whether publishing p skips content equal to
+// what the image under since was published with.
+func unchangedComparison(p app.Publication, opts PublishOptions, tag string) (since string, skipsUnchanged bool) {
+	if p.AutoTag {
+		return latestTag, true
+	}
+	return cmp.Or(opts.Since, p.Since, tag), opts.SkipUnchanged || p.SkipsUnchanged()
+}
+
+const latestTag = "latest"
+
 // alsoTagsFor are the extra tags p is published with: --also-tag replaces
 // the configured ones, but never the latest autoTag moves along.
 func alsoTagsFor(p app.Publication, opts PublishOptions) []string {
-	switch {
-	case opts.AlsoTags == nil:
-		return p.AlsoTag
-	case p.AutoTag:
-		return app.WithLatestTag(opts.AlsoTags)
-	default:
-		return opts.AlsoTags
+	alsoTags := p.AlsoTag
+	if opts.AlsoTags != nil {
+		alsoTags = opts.AlsoTags
 	}
+	if p.AutoTag {
+		return withLatestFirst(alsoTags)
+	}
+	return alsoTags
+}
+
+func withLatestFirst(tags []string) []string {
+	withLatest := []string{latestTag}
+	for _, tag := range tags {
+		if tag != latestTag {
+			withLatest = append(withLatest, tag)
+		}
+	}
+	return withLatest
 }
 
 func contentSources(settings *app.Settings, p app.Publication) ([]drivers.ContentSource, error) {

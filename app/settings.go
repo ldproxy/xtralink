@@ -119,14 +119,15 @@ type Publication struct {
 	// Tag has no default: without it, publish needs --tag.
 	Tag string `yaml:"tag,omitempty"`
 	// AutoTag tags each release with the next calendar version and moves
-	// "latest" along. It implies alsoTag latest, skipUnchanged and since
-	// latest; loading the settings sets them.
+	// "latest" along, skipping unchanged content. Tag, SkipUnchanged and
+	// Since must be left unset next to it.
 	AutoTag bool `yaml:"autoTag,omitempty"`
 	// AlsoTag are more tags for the pushed image, besides Tag.
 	AlsoTag []string `yaml:"alsoTag,omitempty"`
 	// SkipUnchanged pushes nothing when the content equals what the image
 	// under Since (default: Tag) was published with, like --skip-unchanged.
-	SkipUnchanged bool   `yaml:"skipUnchanged,omitempty"`
+	// A pointer, so that autoTag can refuse an explicit false.
+	SkipUnchanged *bool  `yaml:"skipUnchanged,omitempty"`
 	Since         string `yaml:"since,omitempty"`
 	// GitTag also tags the published commit of every GIT source as
 	// "<Id>/<Tag>" (s. drivers.GitTag).
@@ -149,6 +150,10 @@ type PublicationSource struct {
 
 func (s PublicationSource) Filter() drivers.Filter {
 	return drivers.Filter{Include: s.Include, Exclude: s.Exclude}
+}
+
+func (p Publication) SkipsUnchanged() bool {
+	return p.SkipUnchanged != nil && *p.SkipUnchanged
 }
 
 // GitTagName is the git tag a publication with GitTag creates for tag.
@@ -625,7 +630,7 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 		return errors.New("to is required")
 	}
 	if p.AutoTag {
-		if err := applyAutoTag(p); err != nil {
+		if err := refuseWhatAutoTagDecides(p); err != nil {
 			return err
 		}
 	}
@@ -635,7 +640,7 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 		}
 	}
 	if p.Since != "" {
-		if !p.SkipUnchanged {
+		if !p.SkipsUnchanged() {
 			return errors.New("since only applies with skipUnchanged")
 		}
 		if err := CheckImageTag(p.Since); err != nil {
@@ -647,9 +652,6 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 		if err := CheckImageTag(p.AlsoTag[j]); err != nil {
 			return fmt.Errorf("alsoTag[%d]: %w", j, err)
 		}
-	}
-	if p.AutoTag {
-		p.AlsoTag = WithLatestTag(p.AlsoTag)
 	}
 
 	if err := foldShorthandSource(p); err != nil {
@@ -676,34 +678,16 @@ func validateAndNormalizePublication(settings *Settings, p *Publication) error {
 	return nil
 }
 
-// applyAutoTag sets what autoTag implies, refusing what it decides itself.
-func applyAutoTag(p *Publication) error {
+func refuseWhatAutoTagDecides(p *Publication) error {
 	switch {
 	case p.Tag != "":
 		return errors.New("tag cannot be set with autoTag, which computes it")
-	case p.SkipUnchanged:
-		return errors.New("skipUnchanged cannot be set with autoTag, which implies it")
+	case p.SkipUnchanged != nil:
+		return errors.New("skipUnchanged cannot be set with autoTag, which always skips unchanged content")
 	case p.Since != "":
 		return errors.New("since cannot be set with autoTag, which compares with latest")
 	}
-	p.SkipUnchanged = true
-	p.Since = LatestTag
 	return nil
-}
-
-// LatestTag is the tag an autoTag publication moves along with every
-// release.
-const LatestTag = "latest"
-
-// WithLatestTag returns tags with LatestTag first, once.
-func WithLatestTag(tags []string) []string {
-	withLatest := []string{LatestTag}
-	for _, tag := range tags {
-		if tag != LatestTag {
-			withLatest = append(withLatest, tag)
-		}
-	}
-	return withLatest
 }
 
 // foldShorthandSource turns From, Include and Exclude into the one source

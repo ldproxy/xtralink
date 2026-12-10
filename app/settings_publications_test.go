@@ -290,6 +290,14 @@ publications:
     autoTag: true
     skipUnchanged: true
 `, "skipUnchanged cannot be set with autoTag"},
+		"skipUnchanged false with autoTag": {packages + `
+publications:
+  - id: a
+    from: configs
+    to: oci://ghcr.io/x/a
+    autoTag: true
+    skipUnchanged: false
+`, "skipUnchanged cannot be set with autoTag"},
 		"since with autoTag": {packages + `
 publications:
   - id: a
@@ -349,37 +357,5 @@ credentials:
 				t.Errorf("error %q should contain %q", err.Error(), c.wantErr)
 			}
 		})
-	}
-}
-
-func TestLoadSettings_AutoTagImpliesLatestAndSkipUnchanged(t *testing.T) {
-	settings, err := LoadSettings(writeConfig(t, `
-packages:
-  - id: configs
-    type: GIT
-    url: https://github.com/my-org/configs.git
-publications:
-  - id: plain
-    from: configs
-    to: oci://ghcr.io/x/plain
-    autoTag: true
-  - id: extra
-    from: configs
-    to: oci://ghcr.io/x/extra
-    autoTag: true
-    alsoTag: [stable, latest]
-    gitTag: true
-`))
-	if err != nil {
-		t.Fatalf("LoadSettings: %v", err)
-	}
-	for id, wantAlsoTag := range map[string]string{"plain": "latest", "extra": "latest,stable"} {
-		p, _ := settings.GetPublication(id)
-		if got := strings.Join(p.AlsoTag, ","); got != wantAlsoTag {
-			t.Errorf("%s: alsoTag = %q, want %q", id, got, wantAlsoTag)
-		}
-		if !p.SkipUnchanged || p.Since != "latest" {
-			t.Errorf("%s: skipUnchanged %v since %q, want true and latest", id, p.SkipUnchanged, p.Since)
-		}
 	}
 }
