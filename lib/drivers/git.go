@@ -3,7 +3,6 @@ package drivers
 import (
 	"crypto/sha1"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -293,39 +292,6 @@ func ensureOriginURL(repo *git.Repository, url string) error {
 	}
 
 	return fmt.Errorf("origin URL mismatch: expected %q, got %q", expected, current)
-}
-
-func pullWithRefFallback(repo *git.Repository, ref string, auth *githttp.BasicAuth) error {
-	branchErr := pullWithReference(repo, plumbing.NewBranchReferenceName(ref), auth)
-	if branchErr == nil {
-		return nil
-	}
-
-	tagErr := pullWithReference(repo, plumbing.NewTagReferenceName(ref), auth)
-	if tagErr == nil {
-		return nil
-	}
-
-	return fmt.Errorf("pull failed for ref %q as branch (%v) and tag (%v)", ref, branchErr, tagErr)
-}
-
-func pullWithReference(repo *git.Repository, ref plumbing.ReferenceName, auth *githttp.BasicAuth) error {
-	wt, err := repo.Worktree()
-	if err != nil {
-		return err
-	}
-
-	err = wt.Pull(&git.PullOptions{
-		RemoteName:    "origin",
-		Depth:         1,
-		SingleBranch:  true,
-		ReferenceName: ref,
-		Auth:          auth,
-	})
-	if err == nil || errors.Is(err, git.NoErrAlreadyUpToDate) {
-		return nil
-	}
-	return err
 }
 
 func gitAuth(user, password string) *githttp.BasicAuth {
