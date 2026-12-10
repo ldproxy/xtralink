@@ -288,7 +288,10 @@ xtralink publish --no-sync  # use the existing mirrors, do not pull
 - The packages published from are pulled first, each once, however many publications and sources share it.
 - `--tag` overrides the configured `tag`.
 - For every publication it pushes, `publish` prints `<publication id> <version>` on stdout, the
-  version being the main tag. Every published index records it as `org.opencontainers.image.version`.
+  version being the main tag. Logs go to stderr, so stdout carries only these lines.
+- Every published index records its main tag as `org.opencontainers.image.version`. The same
+  content published under two versions is therefore two indexes with two digests: `latest` gets a
+  new digest even when only the version changed. The layer and the images are not uploaded again.
 - The image is an index over an `amd64` and an `arm64` image with artifact type
   `application/vnd.iide.xtrapkg`, holding exactly the selected files as one tar+gzip layer.
 
@@ -386,17 +389,23 @@ xtralink publish ldp-dhk-oci   # prints e.g. "ldp-dhk-oci 2026.12.101" when it r
 
 - The version is `<year>.<month>.<counter>`, valid semver: `2026.12.100`, `2026.9.101` (the month
   has no leading zero). The month is taken in UTC at publish time.
-- The counter starts at `100` every month. The next one is the version `latest` records plus one,
-  if that is a version of the current month; otherwise (no `latest`, no or another kind of version,
-  another month) it is `<year>.<month>.100`.
+- The counter starts at `100` every month. The next one is one more than the highest version of
+  the current month among the repository's tags, else `<year>.<month>.100`. Tags of another month
+  or another form (`2026.09.100`, `v1.3.0`) don't count. `latest` doesn't decide the counter, so
+  moving it back to an older release (or a `latest` from another month after clock skew) does not
+  block the next release.
 - `autoTag` implies `alsoTag: [latest]`, `skipUnchanged: true` and `since: latest`. Setting `tag`,
-  `skipUnchanged` or `since` next to it is a config error; more `alsoTag` entries are added.
-- Unchanged content pushes nothing and prints nothing; the log says unchanged and names the
-  version on `latest`.
-- If the computed tag already exists in the repository (another run in parallel, a tag pushed by
-  hand), `publish` fails before pushing anything.
-- `--tag`, `--since` and `--skip-unchanged` are errors with `autoTag`. `--also-tag` replaces only
-  the extra tags; `latest` stays.
+  `skipUnchanged` (even `false`) or `since` next to it is a config error; more `alsoTag` entries
+  are added.
+- Unchanged content (compared with `latest`) pushes nothing and prints nothing; the log says
+  unchanged and names the version on `latest`.
+- Two runs at the same time are caught on a best-effort basis, not prevented: there is no lock.
+  If the computed tag already exists just before the push, `publish` fails without pushing. After
+  the push, it checks that the version and `latest` still point at the image just pushed, and fails
+  loudly (before any git tag) if another run took either in between.
+- `--tag`, `--since` and `--skip-unchanged` are errors with an `autoTag` publication named by id.
+  When publishing all publications, they apply to the others, and each `autoTag` publication logs
+  that it ignores them. `--also-tag` replaces only the extra tags; `latest` stays.
 - `gitTag: true` tags `<publication id>/<version>`, e.g. `ldp-dhk-oci/2026.12.101`.
 
 ### Git tags
