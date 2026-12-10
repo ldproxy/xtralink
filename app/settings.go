@@ -351,6 +351,10 @@ func validateAndNormalize(settings *Settings) error {
 		r.ResolvedManifestPath = filepath.Join(settings.General.TargetDir, ManifestDir, r.Id+".json")
 	}
 
+	if err := validateFilteredMirrors(settings); err != nil {
+		return err
+	}
+
 	if err := validateAndNormalizePublications(settings); err != nil {
 		return err
 	}
@@ -507,6 +511,43 @@ func validateCredentials(credentials []Credential) error {
 		}
 	}
 	return nil
+}
+
+// validateFilteredMirrors keeps a filter from deleting what is not its
+// package's: pulling a filtered package removes everything in its mirror
+// the filter does not select, so that mirror must not hold xtralink's state
+// or another package's mirror.
+func validateFilteredMirrors(settings *Settings) error {
+	stateDir := absPath(filepath.Join(settings.General.TargetDir, ".xtralink"))
+
+	for i, p := range settings.Packages {
+		if p.Filter().IsEmpty() {
+			continue
+		}
+		mirror := absPath(p.ResolvedLocalPath)
+		if isWithin(stateDir, mirror) {
+			return fmt.Errorf("packages[%d] (%s): a filtered package's mirror must not hold xtralink's state at %s - choose another localPath", i, p.Id, stateDir)
+		}
+		for _, other := range settings.Packages {
+			if other.Id != p.Id && isWithin(absPath(other.ResolvedLocalPath), mirror) {
+				return fmt.Errorf("packages[%d] (%s): a filtered package's mirror must not hold the mirror of package %q - choose another localPath", i, p.Id, other.Id)
+			}
+		}
+	}
+	return nil
+}
+
+// isWithin reports whether path is dir or lies below it.
+func isWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func absPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
 }
 
 func validateAndNormalizePublications(settings *Settings) error {

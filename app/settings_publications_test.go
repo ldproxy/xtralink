@@ -246,6 +246,24 @@ publications:
     type: FS
     url: /tmp/other
 `, "duplicate package id"},
+		"filtered mirror is the target dir": {packages + `
+  - id: everything
+    type: FS
+    url: /tmp/all
+    localPath: .
+    include: ["*.yml"]
+`, "xtralink's state"},
+		"filtered mirror holds another mirror": {packages + `
+  - id: outer
+    type: FS
+    url: /tmp/outer
+    localPath: nested
+    exclude: ["*.md"]
+  - id: inner
+    type: FS
+    url: /tmp/inner
+    localPath: nested/inner
+`, `mirror of package "inner"`},
 		"credentials without match": {packages + `
 credentials:
   - user: u
