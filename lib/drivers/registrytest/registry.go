@@ -27,9 +27,10 @@ type registry struct {
 	manifests map[digest.Digest]manifest
 	tags      map[string]digest.Digest // "<repository>:<tag>"
 
-	blobUploads     int
-	blobDownloads   int
-	manifestUploads int
+	blobUploads      int
+	blobDownloads    int
+	manifestUploads  int
+	manifestRequests int
 }
 
 // Registry is a running in-memory registry whose traffic a test can count
@@ -91,6 +92,14 @@ func (r *Registry) ManifestUploads() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.manifestUploads
+}
+
+// ManifestRequests counts the manifests and indexes resolved or fetched
+// over HTTP.
+func (r *Registry) ManifestRequests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.manifestRequests
 }
 
 // Resolve returns the digest repository:tag points at.
@@ -176,6 +185,7 @@ func (r *registry) manifest(w http.ResponseWriter, req *http.Request, repository
 		w.Header().Set("Docker-Content-Digest", d.String())
 		w.WriteHeader(http.StatusCreated)
 	case http.MethodGet, http.MethodHead:
+		r.manifestRequests++
 		d, err := digest.Parse(ref)
 		if err != nil {
 			d = r.tags[repository+":"+ref]

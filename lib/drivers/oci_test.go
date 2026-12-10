@@ -155,6 +155,43 @@ func TestOCISync_PullsWhatPushPublished(t *testing.T) {
 	}
 }
 
+func TestOCIPublished_ReadsContentDigestAndVersionInOneRequest(t *testing.T) {
+	registry := registrytest.New(t)
+	registry.AddIndex(t, "x/pub", "latest", map[string]string{
+		ContentDigestAnnotation:   "sha256:abc",
+		ocispec.AnnotationVersion: "2026.12.100",
+	})
+	target := Remote{URL: "oci://" + registry.Host + "/x/pub"}
+
+	published, err := NewOCIDriver(zerolog.Nop()).Published(target, "latest")
+	if err != nil {
+		t.Fatalf("Published: %v", err)
+	}
+	if published.ContentDigest != "sha256:abc" || published.Version != "2026.12.100" {
+		t.Errorf("Published = %+v", published)
+	}
+	if requests := registry.ManifestRequests(); requests != 1 {
+		t.Errorf("%d manifest requests, want 1", requests)
+	}
+
+	if missing, err := NewOCIDriver(zerolog.Nop()).Published(target, "never"); err != nil || missing != (PublishedImage{}) {
+		t.Errorf("Published of a missing tag = %+v, %v; want nothing", missing, err)
+	}
+}
+
+func TestOCIHasTag(t *testing.T) {
+	registry := registrytest.New(t)
+	registry.AddIndex(t, "x/pub", "1.0", nil)
+	target := Remote{URL: "oci://" + registry.Host + "/x/pub"}
+	driver := NewOCIDriver(zerolog.Nop())
+
+	for tag, want := range map[string]bool{"1.0": true, "2.0": false} {
+		if got, err := driver.HasTag(target, tag); err != nil || got != want {
+			t.Errorf("HasTag(%s) = %v, %v; want %v", tag, got, err, want)
+		}
+	}
+}
+
 func TestSpeaksHTTPS(t *testing.T) {
 	if !speaksHTTPS(loopbackTransport(), registrytest.StartTLS(t)) {
 		t.Error("an HTTPS registry should be spoken to over HTTPS")

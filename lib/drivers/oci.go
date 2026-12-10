@@ -219,14 +219,10 @@ func (d *ociDriver) Published(target Remote, tag string) (PublishedImage, error)
 }
 
 func published(ctx context.Context, repo oras.ReadOnlyTarget, tag string) (PublishedImage, error) {
-	desc, err := repo.Resolve(ctx, tag)
+	_, raw, err := oras.FetchBytes(ctx, repo, tag, oras.DefaultFetchBytesOptions)
 	if errors.Is(err, errdef.ErrNotFound) {
 		return PublishedImage{}, nil
 	}
-	if err != nil {
-		return PublishedImage{}, fmt.Errorf("could not resolve tag %q: %w", tag, err)
-	}
-	raw, err := content.FetchAll(ctx, repo, desc)
 	if err != nil {
 		return PublishedImage{}, fmt.Errorf("could not fetch the image tagged %q: %w", tag, err)
 	}
