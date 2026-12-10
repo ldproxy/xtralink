@@ -70,9 +70,9 @@ func extractTarGzip(archivePath, destination string) error {
 // tarUnpacker writes tar entries below root: regular files, directories,
 // symlinks and hard links; other kinds are skipped. An entry replaces
 // whatever is at its path rather than writing through it, as a later image
-// layer replaces an earlier one.
-// Nothing may land outside root - neither an entry, nor a symlink's target,
-// nor a write through a symlink an earlier entry left behind.
+// layer replaces an earlier one. Nothing may land outside root - neither an
+// entry, nor a symlink's target, nor a write through a symlink an earlier
+// entry left behind.
 type tarUnpacker struct {
 	root string
 	// absoluteLinksFromRoot reads an absolute symlink target as relative
