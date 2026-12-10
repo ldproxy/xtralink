@@ -155,12 +155,33 @@ func entryName(raw string) (name string, isRoot bool, err error) {
 	return name, name == ".", nil
 }
 
-// place returns where the entry name lands, following the symlinks that
-// earlier entries left in its parent directories, which must not lead
-// outside root.
+// place returns where the entry name lands, creating its parent
+// directories (s. resolveParent).
 func (u *tarUnpacker) place(name string) (string, error) {
-	parent := filepath.Join(u.root, filepath.FromSlash(path.Dir(name)))
-	existing, missing := parent, ""
+	parent, missing, err := u.resolveParent(name)
+	if err != nil {
+		return "", err
+	}
+	target := filepath.Join(parent, missing, path.Base(name))
+	return target, os.MkdirAll(filepath.Dir(target), 0o755)
+}
+
+// find returns where the entry name is, without creating anything; found
+// is false when its parent directory does not exist.
+func (u *tarUnpacker) find(name string) (target string, found bool, err error) {
+	parent, missing, err := u.resolveParent(name)
+	if err != nil || missing != "" {
+		return "", false, err
+	}
+	return filepath.Join(parent, path.Base(name)), true, nil
+}
+
+// resolveParent follows the symlinks that earlier entries left in the
+// parent directories of the entry name, which must not lead outside root.
+// It returns the deepest existing parent, resolved, and the directories
+// below it that do not exist yet.
+func (u *tarUnpacker) resolveParent(name string) (existing, missing string, err error) {
+	existing = filepath.Join(u.root, filepath.FromSlash(path.Dir(name)))
 	for {
 		if _, err := os.Lstat(existing); err == nil {
 			break
@@ -170,13 +191,12 @@ func (u *tarUnpacker) place(name string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(existing)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !isInside(resolved, u.root) {
-		return "", fmt.Errorf("tar entry %s would be written outside destination, through a symlink", name)
+		return "", "", fmt.Errorf("tar entry %s would be written outside destination, through a symlink", name)
 	}
-	target := filepath.Join(resolved, missing, path.Base(name))
-	return target, os.MkdirAll(filepath.Dir(target), 0o755)
+	return resolved, missing, nil
 }
 
 // linkTarget checks the target of a symlink about to be created at the

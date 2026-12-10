@@ -224,8 +224,8 @@ func (u *tarUnpacker) applyWhiteout(header *tar.Header, _ io.Reader) error {
 	}
 
 	if base == opaqueWhiteout {
-		marker, err := u.place(name)
-		if err != nil {
+		marker, found, err := u.find(name)
+		if err != nil || !found {
 			return err
 		}
 		dir := filepath.Dir(marker)
@@ -241,8 +241,8 @@ func (u *tarUnpacker) applyWhiteout(header *tar.Header, _ io.Reader) error {
 		return nil
 	}
 
-	hidden, err := u.place(path.Join(path.Dir(name), strings.TrimPrefix(base, whiteoutPrefix)))
-	if err != nil {
+	hidden, found, err := u.find(path.Join(path.Dir(name), strings.TrimPrefix(base, whiteoutPrefix)))
+	if err != nil || !found {
 		return err
 	}
 	return os.RemoveAll(hidden)

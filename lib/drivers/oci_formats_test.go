@@ -206,3 +206,25 @@ func TestOCISync_UnpackedImageIsCachedByManifestDigest(t *testing.T) {
 }
 
 func newTestOCIDriver() *ociDriver { return NewOCIDriver(zerolog.Nop()) }
+
+func TestOCISync_ImageWhiteoutInAMissingDirectoryCreatesNothing(t *testing.T) {
+	registry := rt.New(t)
+	registry.AddImage(t, "x/image", "1", nil,
+		rt.Layer{MediaType: ocispec.MediaTypeImageLayer, Content: rt.Tar(t, rt.File("kept", "k"))},
+		rt.Layer{MediaType: ocispec.MediaTypeImageLayer, Content: rt.Tar(t,
+			rt.File("nowhere/.wh.gone", ""),
+			rt.File("empty/.wh..wh..opq", ""),
+		)},
+	)
+
+	mirror, err := syncFormat(t, registry, "x/image", OCIFormatImage)
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	for _, dir := range []string{"nowhere", "empty"} {
+		if _, err := os.Lstat(filepath.Join(mirror, dir)); err == nil {
+			t.Errorf("a whiteout created the directory %s", dir)
+		}
+	}
+	assertFiles(t, mirror, "kept")
+}
