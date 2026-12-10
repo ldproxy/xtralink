@@ -139,15 +139,9 @@ func (d *gitDriver) syncSubpathViaCache(remote Remote, ref string, auth *githttp
 		return err
 	}
 
-	sourcePath, err := resolveRepoSubpath(cacheRepoDir, remote.Path)
+	sourcePath, err := resolveSubdir(cacheRepoDir, remote.Path)
 	if err != nil {
 		return err
-	}
-
-	if info, err := os.Stat(sourcePath); err != nil {
-		return fmt.Errorf("source path not found (%s): %w", sourcePath, err)
-	} else if !info.IsDir() {
-		return fmt.Errorf("remote.path must point to a directory, but got file: %s", remote.Path)
 	}
 
 	// Resolve LFS pointers within the requested subpath only, so we do not
@@ -182,27 +176,6 @@ func cacheRepoPath(url, ref string) (string, error) {
 	key := hex.EncodeToString(h[:])
 
 	return filepath.Join(base, key), nil
-}
-
-func resolveRepoSubpath(repoDir, remotePath string) (string, error) {
-	cleanPath := filepath.Clean(strings.TrimSpace(remotePath))
-	if cleanPath == "." || cleanPath == "" {
-		return repoDir, nil
-	}
-	if filepath.IsAbs(cleanPath) {
-		return "", fmt.Errorf("remote path must be relative: %s", remotePath)
-	}
-
-	joined := filepath.Join(repoDir, cleanPath)
-	rel, err := filepath.Rel(repoDir, joined)
-	if err != nil {
-		return "", err
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("remote path escapes repository root: %s", remotePath)
-	}
-
-	return joined, nil
 }
 
 // syncOrCloneRepo ensures repoDir holds an up-to-date checkout of ref. It

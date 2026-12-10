@@ -24,11 +24,12 @@ import (
 const ContentDigestAnnotation = "de.ii.xtralink.content-digest"
 
 // ContentSource is one part of the content to publish: the files below
-// Root that Filter selects, placed in the directory Into. Name says which
-// part it is in errors.
+// the directory Path of Mirror that Filter selects, placed in the
+// directory Into. Name says which part it is in errors.
 type ContentSource struct {
 	Name   string
-	Root   string
+	Mirror string
+	Path   string
 	Filter Filter
 	Into   string
 }
@@ -153,13 +154,12 @@ func mergeConflict(name, earlier, later string) error {
 
 // walkContent hands every file of source its filter selects to visit.
 func walkContent(source ContentSource, visit func(contentFile) error) error {
-	if info, err := os.Stat(source.Root); err != nil {
-		return fmt.Errorf("%s: cannot read the content to publish: %w", source.Name, err)
-	} else if !info.IsDir() {
-		return fmt.Errorf("%s: the content to publish is not a directory: %s", source.Name, source.Root)
+	root, err := resolveSubdir(source.Mirror, source.Path)
+	if err != nil {
+		return fmt.Errorf("%s: %w", source.Name, err)
 	}
 
-	return filepath.WalkDir(source.Root, func(file string, entry fs.DirEntry, walkErr error) error {
+	return filepath.WalkDir(root, func(file string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -172,7 +172,7 @@ func walkContent(source ContentSource, visit func(contentFile) error) error {
 		if !entry.Type().IsRegular() && entry.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		rel, err := filepath.Rel(source.Root, file)
+		rel, err := filepath.Rel(root, file)
 		if err != nil {
 			return err
 		}

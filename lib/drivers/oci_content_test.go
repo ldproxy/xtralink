@@ -39,9 +39,9 @@ func TestBuildLayer_MergesSourcesInOrderLaterWins(t *testing.T) {
 	writeTree(t, config, map[string]string{"config/a.yml": "config", ".xtralink/m": "x"})
 
 	unpacked := buildAndUnpack(t,
-		ContentSource{Name: "base", Root: base},
-		ContentSource{Name: "schema", Root: schema, Into: "www", Filter: Filter{Exclude: []string{"*.md"}}},
-		ContentSource{Name: "config", Root: config},
+		ContentSource{Name: "base", Mirror: base},
+		ContentSource{Name: "schema", Mirror: schema, Into: "www", Filter: Filter{Exclude: []string{"*.md"}}},
+		ContentSource{Name: "config", Mirror: config},
 	)
 
 	assertFiles(t, unpacked, "config/a.yml", "www/keep.html", "www/schema/s.xsd", "www/x.html")
@@ -55,8 +55,8 @@ func TestBuildLayer_FileWhereAnotherSourceHasADirectoryIsError(t *testing.T) {
 	writeTree(t, dir, map[string]string{"www/index.html": "html"})
 
 	for _, order := range [][]ContentSource{
-		{{Name: "file source", Root: file}, {Name: "dir source", Root: dir}},
-		{{Name: "dir source", Root: dir}, {Name: "file source", Root: file}},
+		{{Name: "file source", Mirror: file}, {Name: "dir source", Mirror: dir}},
+		{{Name: "dir source", Mirror: dir}, {Name: "file source", Mirror: file}},
 	} {
 		layer, err := BuildLayer(order)
 		if err == nil {
@@ -81,8 +81,8 @@ func TestContentDigest_FollowsPathsModesAndContentNotTimestamps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	digest := contentDigest(t, ContentSource{Name: "original", Root: original})
-	if got := contentDigest(t, ContentSource{Name: "copied", Root: copied}); got != digest {
+	digest := contentDigest(t, ContentSource{Name: "original", Mirror: original})
+	if got := contentDigest(t, ContentSource{Name: "copied", Mirror: copied}); got != digest {
 		t.Fatalf("the same content with other timestamps has digest %s, want %s", got, digest)
 	}
 
@@ -114,7 +114,7 @@ func TestContentDigest_FollowsPathsModesAndContentNotTimestamps(t *testing.T) {
 			if name == "placement" {
 				into = "elsewhere"
 			}
-			if got := contentDigest(t, ContentSource{Name: name, Root: root, Into: into}); got == digest {
+			if got := contentDigest(t, ContentSource{Name: name, Mirror: root, Into: into}); got == digest {
 				t.Errorf("changing the %s left the digest unchanged", name)
 			}
 		})

@@ -204,3 +204,5 @@ func TestOCISync_UnpackedImageIsCachedByManifestDigest(t *testing.T) {
 		})
 	}
 }
+
+func newTestOCIDriver() *ociDriver { return NewOCIDriver(zerolog.Nop()) }

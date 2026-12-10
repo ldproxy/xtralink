@@ -77,7 +77,7 @@ func (d *ociDriver) Sync(remote Remote) error {
 		return err
 	}
 
-	sourcePath, err := resolveOCISubpath(content, remote.Path)
+	sourcePath, err := resolveSubdir(content, remote.Path)
 	if err != nil {
 		return err
 	}
@@ -598,35 +598,6 @@ func validateArtifactType(artifactType string) error {
 		return fmt.Errorf("artifactType must be %q, got %q", required, artifactType)
 	}
 	return nil
-}
-
-func resolveOCISubpath(root, remotePath string) (string, error) {
-	cleanPath := filepath.Clean(strings.TrimSpace(remotePath))
-	if cleanPath == "" || cleanPath == "." {
-		return root, nil
-	}
-	if filepath.IsAbs(cleanPath) {
-		return "", fmt.Errorf("remote path must be relative: %s", remotePath)
-	}
-
-	joined := filepath.Join(root, cleanPath)
-	rel, err := filepath.Rel(root, joined)
-	if err != nil {
-		return "", err
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("remote path escapes archive root: %s", remotePath)
-	}
-
-	info, err := os.Stat(joined)
-	if err != nil {
-		return "", fmt.Errorf("source path not found (%s): %w", joined, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("remote.path must point to a directory, but got file: %s", remotePath)
-	}
-
-	return joined, nil
 }
 
 func ociCacheHasLayerDigest(stateFile, digest string) bool {

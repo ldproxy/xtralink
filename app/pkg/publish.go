@@ -182,7 +182,8 @@ func contentSources(settings *app.Settings, p app.Publication) ([]drivers.Conten
 		}
 		sources = append(sources, drivers.ContentSource{
 			Name:   fmt.Sprintf("source %d (%s)", i+1, source.From),
-			Root:   filepath.Join(pkg.ResolvedLocalPath, filepath.FromSlash(source.Path)),
+			Mirror: pkg.ResolvedLocalPath,
+			Path:   filepath.FromSlash(source.Path),
 			Filter: source.Filter(),
 			Into:   source.Into,
 		})

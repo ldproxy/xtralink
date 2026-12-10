@@ -90,7 +90,7 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 	})
 	filter := Filter{Include: []string{"bplan/**", "shared/**"}, Exclude: []string{"**/*.md"}}
 
-	layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source, Filter: filter}})
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Mirror: source, Filter: filter}})
 	if err != nil {
 		t.Fatalf("BuildLayer: %v", err)
 	}
@@ -166,7 +166,7 @@ func roundTrip(t *testing.T, registry string) {
 	driver := NewOCIDriver(zerolog.Nop())
 
 	url := "oci://" + registry + "/test/roundtrip"
-	layer, err := BuildLayer([]ContentSource{{Name: "test", Root: source, Filter: Filter{Exclude: []string{"*.md"}}}})
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Mirror: source, Filter: Filter{Exclude: []string{"*.md"}}}})
 	if err != nil {
 		t.Fatalf("BuildLayer: %v", err)
 	}
