@@ -287,6 +287,18 @@ xtralink validate --timeout 30s
   key and channel patterns are tested as they apply. The keys expire after
   a minute even if validate is interrupted.
 
+An ACL user needs, for `<cluster>` as in `settings.cluster`:
+
+```
+ACL SETUSER xtralink on >... ~xtrasync:jobs:{<cluster>}:* ~xtrasync:locks:<cluster>:*
+  &xtrasync:jobs:{<cluster>}:* -@all +@connection
+  +set +expire +del +keys +json.set +json.get +json.del +json.arrappend
+  +json.numincrby +rpush +lpush +lrange +lpos +lrem +zadd +zrevrange
+  +watch +multi +exec +unwatch +publish +subscribe
+  +cluster|slots                          # cluster mode only
+  +info +command|info +cluster|info       # validate only
+```
+
 ## Push command (`pkg push`)
 
 `pkg push <id>` carries the changes made to a package's local mirror back to the package's own
