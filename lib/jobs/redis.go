@@ -84,6 +84,11 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 // RedisKeyPrefix starts every key and channel of cluster's queue. Without a
 // cluster it falls back to the hostname (best-effort - left out if even
 // that fails).
+//
+// The braces are a Redis Cluster hash tag: they put every key of one queue
+// in the same slot, which its transactions need (a WATCH on a PartialJob
+// with an LREM on the taken list, for one) and which lets KEYS find them
+// all on one node (s. keys).
 func RedisKeyPrefix(cluster string) string {
 	if cluster == "" {
 		if host, err := os.Hostname(); err == nil {
@@ -91,9 +96,9 @@ func RedisKeyPrefix(cluster string) string {
 		}
 	}
 	if cluster == "" {
-		return "xtrasync:jobs:"
+		return "xtrasync:{jobs}:"
 	}
-	return "xtrasync:jobs:" + cluster + ":"
+	return "xtrasync:jobs:{" + cluster + "}:"
 }
 
 // RedisChannels are the pub/sub channels of cluster's queue.
@@ -972,7 +977,7 @@ func (b *RedisBackend) Cancel(jobID string) (bool, error) {
 // uses. Only dismissed Jobs ever reach this, so the cost stays off every
 // hot path.
 func (b *RedisBackend) livePartials(ctx context.Context, jobID string) (queued []string, taken []string, err error) {
-	keys, err := b.client.Keys(ctx, b.keyPriorities+"*").Result()
+	keys, err := b.keys(ctx, b.keyPriorities+"*")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1107,7 +1112,7 @@ func (b *RedisBackend) DoneJob(jobID string) error {
 func (b *RedisBackend) GetJobs() ([]*model.Job, error) {
 	ctx := context.Background()
 
-	keys, err := b.client.Keys(ctx, b.keyJob+"*").Result()
+	keys, err := b.keys(ctx, b.keyJob+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -1449,6 +1454,22 @@ func (b *RedisBackend) finish(ctx context.Context, jobID string, fields map[stri
 		return nil
 	})
 	return err
+}
+
+// keys runs KEYS on the node that holds the queue: a cluster client sends
+// a command without a key to any node, which knows only its own keys. All
+// of the queue's keys share one slot (s. RedisKeyPrefix), so pattern finds
+// that node.
+func (b *RedisBackend) keys(ctx context.Context, pattern string) ([]string, error) {
+	cluster, ok := b.client.(*redis.ClusterClient)
+	if !ok {
+		return b.client.Keys(ctx, pattern).Result()
+	}
+	node, err := cluster.MasterForKey(ctx, pattern)
+	if err != nil {
+		return nil, err
+	}
+	return node.Keys(ctx, pattern).Result()
 }
 
 // Close ends the progress-listener subscription and closes the client. The

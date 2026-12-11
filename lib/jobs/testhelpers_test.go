@@ -13,7 +13,8 @@ import (
 
 // requireRedis skips the test if no Redis instance is reachable, so `go
 // test ./...` degrades gracefully (skip, not fail) without a local Redis -
-// e.g. `docker compose up -d redis` not running.
+// e.g. `docker compose up -d redis` not running. A comma-separated
+// REDIS_ADDR runs the tests against a cluster.
 func requireRedis(t *testing.T) *RedisBackend {
 	t.Helper()
 
@@ -26,7 +27,7 @@ func requireRedis(t *testing.T) *RedisBackend {
 	// test's or with a real instance's, and can all be deleted afterwards.
 	// Two calls in one test share it, which is how tests stand in for two
 	// processes on the same queue.
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	client := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: strings.Split(addr, ",")})
 	client.AddHook(sentCommands)
 	b := NewRedisBackend(client, testCluster(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -47,11 +48,20 @@ func testCluster(t *testing.T) string {
 func deleteClusterKeys(t *testing.T, b *RedisBackend) {
 	ctx := context.Background()
 	prefix := strings.TrimSuffix(b.keyJob, "job:")
-	iter := b.client.Scan(ctx, 0, prefix+"*", 500).Iterator()
-	for iter.Next(ctx) {
-		b.client.Del(ctx, iter.Val())
+	deleteKeys := func(ctx context.Context, node redis.UniversalClient) error {
+		iter := node.Scan(ctx, 0, prefix+"*", 500).Iterator()
+		for iter.Next(ctx) {
+			b.client.Del(ctx, iter.Val())
+		}
+		return iter.Err()
 	}
-	if err := iter.Err(); err != nil {
+	var err error
+	if cluster, ok := b.client.(*redis.ClusterClient); ok {
+		err = cluster.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error { return deleteKeys(ctx, node) })
+	} else {
+		err = deleteKeys(ctx, b.client)
+	}
+	if err != nil {
 		t.Logf("deleting test keys under %s: %v", prefix, err)
 	}
 }

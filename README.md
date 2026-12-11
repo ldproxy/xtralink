@@ -43,6 +43,9 @@ settings:
       serverName: "..." # optional, when it differs from the node host
       insecureSkipVerify: false
   # shorthand without auth: redis: ["host:6379"]
+  # Queue keys are named xtrasync:jobs:{<cluster>}:... - the braces keep a
+  # queue in one Redis Cluster hash slot. Earlier versions used
+  # xtrasync:jobs:<cluster>:..., so drain the queue before upgrading.
 
 credentials:
   - match: "..." # URL prefix the login is used for

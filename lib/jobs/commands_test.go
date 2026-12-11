@@ -76,3 +76,18 @@ func (r *commandRecorder) ProcessPipelineHook(next redis.ProcessPipelineHook) re
 		return next(ctx, cmds)
 	}
 }
+
+// A queue's transactions span several of its keys, which a Redis Cluster
+// only allows within one hash slot: the hash tag must cover the whole
+// cluster-specific part of the prefix and nothing that varies per key.
+func TestRedisKeyPrefix_HashTagsTheCluster(t *testing.T) {
+	if got := RedisKeyPrefix("prod"); got != "xtrasync:jobs:{prod}:" {
+		t.Errorf("RedisKeyPrefix(prod) = %q", got)
+	}
+	b := NewRedisBackend(nil, "prod")
+	for _, key := range []string{b.keyPriorities, b.keyQueue, b.keyPartial, b.keyJob, b.keyTaken, b.keyFailed, b.keyFinalized} {
+		if !strings.HasPrefix(key, "xtrasync:jobs:{prod}:") {
+			t.Errorf("%q is outside the queue's hash slot", key)
+		}
+	}
+}
