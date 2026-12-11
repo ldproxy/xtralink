@@ -10,7 +10,7 @@ type QueueConfiguration struct {
 	Redis         []string  `json:"redis"`
 	RedisUser     *string   `json:"redisUser"`
 	RedisPassword *string   `json:"redisPassword"`
-	RedisDb       *int      `json:"redisDb"`
+	RedisDb       int       `json:"redisDb"`
 	RedisTls      *RedisTls `json:"redisTls"`
 }
 
@@ -25,6 +25,9 @@ func NewQueueConfiguration(
 	redisDb *int,
 	redisTls *RedisTls,
 ) *QueueConfiguration {
+	if redisDb == nil {
+		redisDb = ptr[int](0)
+	}
 
 	return &QueueConfiguration{
 		Concurrency:   concurrency,
@@ -34,7 +37,7 @@ func NewQueueConfiguration(
 		Redis:         redis,
 		RedisUser:     redisUser,
 		RedisPassword: redisPassword,
-		RedisDb:       redisDb,
+		RedisDb:       *redisDb,
 		RedisTls:      redisTls,
 	}
 }

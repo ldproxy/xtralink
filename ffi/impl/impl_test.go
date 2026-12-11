@@ -491,7 +491,7 @@ func TestRedisConfigOf_MapsAuthAndTLS(t *testing.T) {
 		Redis:         []string{"redis:6379"},
 		RedisUser:     &user,
 		RedisPassword: &password,
-		RedisDb:       &db,
+		RedisDb:       db,
 		RedisTls:      &model.RedisTls{ServerName: &serverName},
 	})
 	if err != nil {

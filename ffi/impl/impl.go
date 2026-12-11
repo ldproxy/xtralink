@@ -99,7 +99,7 @@ func redisConfigOf(cfg model.QueueConfiguration) (redisconn.Config, error) {
 		Nodes:    cfg.Redis,
 		User:     deref(cfg.RedisUser),
 		Password: deref(cfg.RedisPassword),
-		DB:       deref(cfg.RedisDb),
+		DB:       cfg.RedisDb,
 	}
 	if tls := cfg.RedisTls; tls != nil {
 		config.TLS = &redisconn.TLSConfig{

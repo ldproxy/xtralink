@@ -24,7 +24,7 @@ func TestNormalize_Rules(t *testing.T) {
 		"single node":           {config: Config{Nodes: []string{" localhost:6379 "}}},
 		"empty node":            {config: Config{Nodes: []string{""}}, wantErr: "nodes[0] is empty"},
 		"auth without nodes":    {config: Config{Password: "x"}, wantErr: "need at least one entry in nodes"},
-		"user without password": {config: Config{Nodes: []string{"a:1"}, User: "u"}, wantErr: "user needs a password"},
+		"user without password": {config: Config{Nodes: []string{"a:1"}, User: "u"}, wantErr: "user without password would be ignored"},
 		"password alone":        {config: Config{Nodes: []string{"a:1"}, Password: "p"}},
 		"db on a single node":   {config: Config{Nodes: []string{"a:1"}, DB: 3}},
 		"db in a cluster":       {config: Config{Nodes: []string{"a:1", "b:1"}, DB: 3}, wantErr: "only has db 0"},

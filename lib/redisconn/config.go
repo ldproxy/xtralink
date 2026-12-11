@@ -69,8 +69,10 @@ func (c *Config) Normalize(label string) error {
 	if c.DB != 0 && c.IsCluster() {
 		return fmt.Errorf("%s.db: a cluster only has db 0", label)
 	}
+	// Redis only sends a user along with a password; with certificate auth
+	// the server takes the user from the certificate instead.
 	if c.User != "" && c.Password == "" {
-		return fmt.Errorf("%s.user needs a password", label)
+		return fmt.Errorf("%s.user without password would be ignored; for certificate auth leave user out, the server takes it from the certificate", label)
 	}
 
 	if c.TLS != nil {
