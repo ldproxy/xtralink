@@ -27,6 +27,8 @@ func TestNormalize_Rules(t *testing.T) {
 		"user without password": {config: Config{Nodes: []string{"a:1"}, User: "u"}, wantErr: "user without password would be ignored"},
 		"password alone":        {config: Config{Nodes: []string{"a:1"}, Password: "p"}},
 		"db on a single node":   {config: Config{Nodes: []string{"a:1"}, DB: 3}},
+		"clusterMode alone":     {config: Config{ClusterMode: true}, wantErr: "need at least one entry in nodes"},
+		"db in clusterMode":     {config: Config{Nodes: []string{"a:1"}, ClusterMode: true, DB: 3}, wantErr: "only has db 0"},
 		"db in a cluster":       {config: Config{Nodes: []string{"a:1", "b:1"}, DB: 3}, wantErr: "only has db 0"},
 		"negative db":           {config: Config{Nodes: []string{"a:1"}, DB: -1}, wantErr: "must be >= 0"},
 		"empty tls block":       {config: Config{Nodes: []string{"a:1"}, TLS: &TLSConfig{}}},

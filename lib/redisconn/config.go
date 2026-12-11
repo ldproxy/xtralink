@@ -15,14 +15,17 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// Config is the `settings.redis` block. More than one node switches to
-// cluster mode.
+// Config is the `settings.redis` block. More than one node, or ClusterMode,
+// switches to cluster mode.
 type Config struct {
-	Nodes    []string   `yaml:"nodes"`
-	User     string     `yaml:"user,omitempty"`
-	Password string     `yaml:"password,omitempty"`
-	DB       int        `yaml:"db,omitempty"`
-	TLS      *TLSConfig `yaml:"tls,omitempty"`
+	Nodes []string `yaml:"nodes"`
+	// ClusterMode is for a cluster reached through a single address, such
+	// as a Kubernetes service.
+	ClusterMode bool       `yaml:"clusterMode,omitempty"`
+	User        string     `yaml:"user,omitempty"`
+	Password    string     `yaml:"password,omitempty"`
+	DB          int        `yaml:"db,omitempty"`
+	TLS         *TLSConfig `yaml:"tls,omitempty"`
 
 	tlsConfig *tls.Config
 }
@@ -43,7 +46,7 @@ type TLSConfig struct {
 
 func (c Config) IsConfigured() bool { return len(c.Nodes) > 0 }
 
-func (c Config) IsCluster() bool { return len(c.Nodes) > 1 }
+func (c Config) IsCluster() bool { return len(c.Nodes) > 1 || c.ClusterMode }
 
 // Normalize trims and checks the block and loads the TLS files, so that a
 // missing or broken certificate fails loading the config rather than the
@@ -58,8 +61,8 @@ func (c *Config) Normalize(label string) error {
 	c.User = strings.TrimSpace(c.User)
 
 	if !c.IsConfigured() {
-		if c.User != "" || c.Password != "" || c.DB != 0 || c.TLS != nil {
-			return fmt.Errorf("%s: user, password, db and tls need at least one entry in nodes", label)
+		if c.User != "" || c.Password != "" || c.DB != 0 || c.TLS != nil || c.ClusterMode {
+			return fmt.Errorf("%s: clusterMode, user, password, db and tls need at least one entry in nodes", label)
 		}
 		return nil
 	}
@@ -125,11 +128,12 @@ func (t *TLSConfig) load() (*tls.Config, error) {
 // Options must only be called on a Config that went through Normalize.
 func (c Config) Options() *redis.UniversalOptions {
 	return &redis.UniversalOptions{
-		Addrs:     c.Nodes,
-		Username:  c.User,
-		Password:  c.Password,
-		DB:        c.DB,
-		TLSConfig: c.tlsConfig,
+		Addrs:         c.Nodes,
+		IsClusterMode: c.ClusterMode,
+		Username:      c.User,
+		Password:      c.Password,
+		DB:            c.DB,
+		TLSConfig:     c.tlsConfig,
 	}
 }
 

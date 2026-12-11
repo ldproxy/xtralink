@@ -8,6 +8,7 @@ public record QueueConfiguration(
     Identifiers.Queue queue,
     java.util.Optional<String> cluster,
     java.util.List<String> redis,
+    Boolean redisClusterMode,
     java.util.Optional<String> redisUser,
     java.util.Optional<String> redisPassword,
     Integer redisDb,
@@ -20,6 +21,7 @@ public QueueConfiguration(
   Identifiers.Queue queue,
   java.util.Optional<String> cluster,
   java.util.List<String> redis,
+  Boolean redisClusterMode,
   java.util.Optional<String> redisUser,
   java.util.Optional<String> redisPassword,
   Integer redisDb,
@@ -30,6 +32,7 @@ public QueueConfiguration(
   this.queue = queue;
   this.cluster = cluster;
   this.redis = redis;
+  this.redisClusterMode = java.util.Objects.requireNonNullElse(redisClusterMode,false);
   this.redisUser = redisUser;
   this.redisPassword = redisPassword;
   this.redisDb = java.util.Objects.requireNonNullElse(redisDb,0);

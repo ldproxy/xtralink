@@ -108,6 +108,11 @@ export namespace GenModel {
       cluster?: string;
       /** host:port entries; more than one switches to cluster mode */
       redis: string[];
+      /**
+       * For a cluster reached through a single address.
+       * @default false
+       */
+      redisClusterMode?: boolean;
       /** @optional */
       redisUser?: string;
       /** @optional */

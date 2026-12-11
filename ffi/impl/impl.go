@@ -96,10 +96,11 @@ func (s *JobQueue) backendFor(cfg model.QueueConfiguration) (jobs.Backend, error
 // rather than the first command.
 func redisConfigOf(cfg model.QueueConfiguration) (redisconn.Config, error) {
 	config := redisconn.Config{
-		Nodes:    cfg.Redis,
-		User:     deref(cfg.RedisUser),
-		Password: deref(cfg.RedisPassword),
-		DB:       cfg.RedisDb,
+		Nodes:       cfg.Redis,
+		ClusterMode: cfg.RedisClusterMode,
+		User:        deref(cfg.RedisUser),
+		Password:    deref(cfg.RedisPassword),
+		DB:          cfg.RedisDb,
 	}
 	if tls := cfg.RedisTls; tls != nil {
 		config.TLS = &redisconn.TLSConfig{

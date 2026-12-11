@@ -57,7 +57,10 @@ func Check(ctx context.Context, client redis.UniversalClient, scope Scope) []che
 func connect(ctx context.Context, client redis.UniversalClient) error {
 	cluster, isCluster := client.(*redis.ClusterClient)
 	if !isCluster {
-		return client.Ping(ctx).Err()
+		if err := client.Ping(ctx).Err(); err != nil {
+			return err
+		}
+		return refuseClusterNode(ctx, client)
 	}
 
 	info, err := cluster.ClusterInfo(ctx).Result()
@@ -73,6 +76,17 @@ func connect(ctx context.Context, client redis.UniversalClient) error {
 		}
 		return nil
 	})
+}
+
+// refuseClusterNode catches a cluster reached through a single address,
+// which otherwise only shows as MOVED errors on keys in other slots. A user
+// not allowed to run INFO is let through: the access check still fails then.
+func refuseClusterNode(ctx context.Context, client redis.UniversalClient) error {
+	info, err := client.Info(ctx, "cluster").Result()
+	if err == nil && infoField(info, "cluster_enabled") == "1" {
+		return errors.New("server is a cluster node, but the client is not in cluster mode: set clusterMode: true or list more than one node")
+	}
+	return nil
 }
 
 // describeConnectError names the likely cause. A TLS mismatch has no error

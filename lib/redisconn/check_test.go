@@ -156,3 +156,23 @@ func TestCheck_HintsAtTLSAgainstAPlaintextServer(t *testing.T) {
 		t.Errorf("connect: %+v", connect)
 	}
 }
+
+// Needs a cluster node, e.g. REDIS_CLUSTER_NODE=localhost:7001.
+func TestCheck_RefusesAClusterNodeOutsideClusterMode(t *testing.T) {
+	node := os.Getenv("REDIS_CLUSTER_NODE")
+	if node == "" {
+		t.Skip("REDIS_CLUSTER_NODE not set")
+	}
+	for clusterMode, want := range map[bool]check.Status{false: check.Fail, true: check.OK} {
+		config := Config{Nodes: []string{node}, ClusterMode: clusterMode}
+		if err := config.Normalize("redis"); err != nil {
+			t.Fatal(err)
+		}
+		client := config.NewClient()
+		connect := resultsByName(Check(context.Background(), client, testScope()))["connect"]
+		client.Close()
+		if connect.Status != want || (want == check.Fail && !strings.Contains(connect.Detail, "clusterMode: true")) {
+			t.Errorf("clusterMode %v: connect = %+v", clusterMode, connect)
+		}
+	}
+}

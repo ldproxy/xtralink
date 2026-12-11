@@ -3,15 +3,16 @@
 package model
 
 type QueueConfiguration struct {
-	Concurrency   int       `json:"concurrency"`
-	Executor      string    `json:"executor"`
-	Queue         Queue     `json:"queue"`
-	Cluster       *string   `json:"cluster"`
-	Redis         []string  `json:"redis"`
-	RedisUser     *string   `json:"redisUser"`
-	RedisPassword *string   `json:"redisPassword"`
-	RedisDb       int       `json:"redisDb"`
-	RedisTls      *RedisTls `json:"redisTls"`
+	Concurrency      int       `json:"concurrency"`
+	Executor         string    `json:"executor"`
+	Queue            Queue     `json:"queue"`
+	Cluster          *string   `json:"cluster"`
+	Redis            []string  `json:"redis"`
+	RedisClusterMode bool      `json:"redisClusterMode"`
+	RedisUser        *string   `json:"redisUser"`
+	RedisPassword    *string   `json:"redisPassword"`
+	RedisDb          int       `json:"redisDb"`
+	RedisTls         *RedisTls `json:"redisTls"`
 }
 
 func NewQueueConfiguration(
@@ -20,24 +21,29 @@ func NewQueueConfiguration(
 	queue Queue,
 	cluster *string,
 	redis []string,
+	redisClusterMode *bool,
 	redisUser *string,
 	redisPassword *string,
 	redisDb *int,
 	redisTls *RedisTls,
 ) *QueueConfiguration {
+	if redisClusterMode == nil {
+		redisClusterMode = ptr[bool](false)
+	}
 	if redisDb == nil {
 		redisDb = ptr[int](0)
 	}
 
 	return &QueueConfiguration{
-		Concurrency:   concurrency,
-		Executor:      executor,
-		Queue:         queue,
-		Cluster:       cluster,
-		Redis:         redis,
-		RedisUser:     redisUser,
-		RedisPassword: redisPassword,
-		RedisDb:       *redisDb,
-		RedisTls:      redisTls,
+		Concurrency:      concurrency,
+		Executor:         executor,
+		Queue:            queue,
+		Cluster:          cluster,
+		Redis:            redis,
+		RedisClusterMode: *redisClusterMode,
+		RedisUser:        redisUser,
+		RedisPassword:    redisPassword,
+		RedisDb:          *redisDb,
+		RedisTls:         redisTls,
 	}
 }

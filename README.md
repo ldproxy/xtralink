@@ -33,9 +33,10 @@ settings:
   cluster: "..." # optional, scopes Redis keys (default: hostname)
   redis: # needed for queue: redis; also enables the workflow lock
     nodes: ["host:6379"] # more than one switches to cluster mode
-    user: "..." # optional, ACL user
+    clusterMode: false # optional; true for a cluster behind one address
+    user: "..." # optional, ACL user; needs password (leave out for certificate auth)
     password: "..." # optional, e.g. ${REDIS_PASSWORD}
-    db: 0 # optional, single node only
+    db: 0 # optional (default: 0), not in cluster mode
     tls: # optional; present (even empty) turns TLS on
       ca: "..." # optional, PEM file; default: system roots
       cert: "..." # optional, client certificate (PEM), with key
