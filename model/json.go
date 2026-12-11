@@ -133,6 +133,24 @@ func MarshalQueueConfiguration(value QueueConfiguration) []byte {
 	return data
 }
 
+// UnmarshalRedisTls decodes a RedisTls from its JSON representation.
+func UnmarshalRedisTls(data []byte) (RedisTls, error) {
+	var value RedisTls
+	err := json.Unmarshal(data, &value)
+	return value, err
+}
+
+// MarshalRedisTls encodes a RedisTls as JSON. It panics rather than returning an error:
+// every field of a generated type is JSON-representable by construction, so a failure
+// here is a bug in genffi and not a condition a caller can act on.
+func MarshalRedisTls(value RedisTls) []byte {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic(fmt.Sprintf("marshaling RedisTls: %v", err))
+	}
+	return data
+}
+
 // UnmarshalBaseJob decodes a BaseJob from its JSON representation.
 func UnmarshalBaseJob(data []byte) (BaseJob, error) {
 	var value BaseJob

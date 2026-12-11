@@ -483,3 +483,39 @@ func TestJobQueue_RpcRefusesQueueNotStarted(t *testing.T) {
 		t.Errorf("Rpc(Take) = %s, want an error", response)
 	}
 }
+
+func TestRedisConfigOf_MapsAuthAndTLS(t *testing.T) {
+	user, password, db, serverName := "xtralink", "secret", 2, "redis.internal"
+	config, err := redisConfigOf(model.QueueConfiguration{
+		Queue:         model.QueueREDIS,
+		Redis:         []string{"redis:6379"},
+		RedisUser:     &user,
+		RedisPassword: &password,
+		RedisDb:       &db,
+		RedisTls:      &model.RedisTls{ServerName: &serverName},
+	})
+	if err != nil {
+		t.Fatalf("redisConfigOf: %v", err)
+	}
+	options := config.Options()
+	if options.Username != user || options.Password != password || options.DB != db {
+		t.Errorf("options = %+v", options)
+	}
+	if options.TLSConfig == nil || options.TLSConfig.ServerName != serverName {
+		t.Errorf("TLSConfig = %+v", options.TLSConfig)
+	}
+}
+
+func TestStart_RefusesABrokenRedisConfig(t *testing.T) {
+	missing := "/does/not/exist.pem"
+	for name, cfg := range map[string]model.QueueConfiguration{
+		"no nodes":   {Queue: model.QueueREDIS},
+		"missing ca": {Queue: model.QueueREDIS, Redis: []string{"redis:6379"}, RedisTls: &model.RedisTls{Ca: &missing}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := NewJobQueue().Start(cfg); err == nil {
+				t.Fatal("Start passed")
+			}
+		})
+	}
+}

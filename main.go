@@ -58,13 +58,19 @@ func main() {
 func initialize(ctx *kong.Context, config string, verbosity uint, version string) {
 	godotenv.Load()
 
-	settings, err := app.LoadSettings(config)
-
-	if err != nil {
-		ctx.FatalIfErrorf(err)
+	load := func() (*app.AppContext, error) {
+		settings, err := app.LoadSettings(config)
+		if err != nil {
+			return nil, err
+		}
+		return app.NewAppContext(Name, version, verbosity, settings), nil
+	}
+	ctx.Bind(cli.AppLoader(load))
+	if ctx.Command() == "validate" {
+		return
 	}
 
-	appCtx := app.NewAppContext(Name, version, verbosity, settings)
-
+	appCtx, err := load()
+	ctx.FatalIfErrorf(err)
 	ctx.Bind(appCtx)
 }

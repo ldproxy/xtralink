@@ -57,31 +57,16 @@ type RedisBackend struct {
 	Logger zerolog.Logger
 }
 
-// NewRedisBackend connects lazily (go-redis does not dial until the first
-// command), so constructing this at startup never blocks or fails other
-// commands when Redis is unavailable. nodes is host:port entries; a single
-// entry connects to one Redis/Valkey node, more than one switches to
-// cluster mode - go-redis's UniversalClient already picks the right client
-// type for either case, mirroring RedisImpl.java's manual
-// RedisClient/RedisClusterClient switch without having to reproduce it.
+// NewRedisBackend works the queue of cluster through client, which a
+// single node or a cluster client both serve (s. redisconn.Config). Close
+// closes client.
 //
 // cluster scopes every key this backend uses, so only instances sharing the
-// same configuration share a queue; if empty, it falls back to the
-// hostname (best-effort - left empty if even that fails).
-func NewRedisBackend(nodes []string, cluster string) *RedisBackend {
-	if cluster == "" {
-		if host, err := os.Hostname(); err == nil {
-			cluster = host
-		}
-	}
-
-	prefix := "xtrasync:jobs:"
-	if cluster != "" {
-		prefix += cluster + ":"
-	}
-
+// same configuration share a queue (s. RedisKeyPrefix).
+func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend {
+	prefix := RedisKeyPrefix(cluster)
 	return &RedisBackend{
-		client:        redis.NewUniversalClient(&redis.UniversalOptions{Addrs: nodes}),
+		client:        client,
 		keyPriorities: prefix + "priorities:",
 		keyQueue:      prefix + "queue:",
 		keyPartial:    prefix + "partial:",
@@ -94,6 +79,27 @@ func NewRedisBackend(nodes []string, cluster string) *RedisBackend {
 		channelJob:    prefix + "events:job",
 		Logger:        zerolog.Nop(),
 	}
+}
+
+// RedisKeyPrefix starts every key and channel of cluster's queue. Without a
+// cluster it falls back to the hostname (best-effort - left out if even
+// that fails).
+func RedisKeyPrefix(cluster string) string {
+	if cluster == "" {
+		if host, err := os.Hostname(); err == nil {
+			cluster = host
+		}
+	}
+	if cluster == "" {
+		return "xtrasync:jobs:"
+	}
+	return "xtrasync:jobs:" + cluster + ":"
+}
+
+// RedisChannels are the pub/sub channels of cluster's queue.
+func RedisChannels(cluster string) []string {
+	prefix := RedisKeyPrefix(cluster)
+	return []string{prefix + "events:work", prefix + "events:cancel", prefix + "events:job"}
 }
 
 func (b *RedisBackend) IsEnabled() bool {

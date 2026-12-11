@@ -172,3 +172,17 @@ func (b *RemoteBackend) call(method string, result any, params ...any) error {
 	}
 	return nil
 }
+
+// Check tells whether URL answers as a jobs RPC endpoint. It calls a method
+// no handler has: "method not available" is the answer that proves it.
+func (b *RemoteBackend) Check() error {
+	err := b.call("xtralink.check", nil)
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == rpcMethodNotFound {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("%s answered a method no jobs RPC handler has", b.URL)
+	}
+	return err
+}

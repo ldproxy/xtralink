@@ -9,6 +9,7 @@ import (
 	"github.com/ldproxy/xtralink/lib/drivers"
 	"github.com/ldproxy/xtralink/lib/jobs"
 	"github.com/ldproxy/xtralink/lib/lock"
+	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
 )
 
@@ -58,25 +59,29 @@ func NewAppContext(name string, version string, verbosity uint, settings *Settin
 		Dev:      isDev,
 		Settings: settings,
 		Drivers:  drivers.NewFactoryWithLogger(logger),
-		Jobs:     newJobsBackend(settings, logger.With().Str("component", "jobs").Logger()),
-		Locks:    newLocker(settings),
 	}
+	var redisClient redis.UniversalClient
+	if settings != nil && settings.General.Redis.IsConfigured() {
+		redisClient = settings.General.Redis.NewClient()
+	}
+	c.Jobs = newJobsBackend(settings, redisClient, logger.With().Str("component", "jobs").Logger())
+	c.Locks = newLocker(settings, redisClient)
 
 	return &c
 }
 
 // newJobsBackend picks the job queue backend from Settings.General.Queue -
-// "redis" connects to Settings.General.Redis (single node or cluster, s.
-// jobs.NewRedisBackend), "rpc" in client mode connects to
+// "redis" works through redisClient, built from Settings.General.Redis and
+// shared with the lock, "rpc" in client mode connects to
 // Settings.General.RPC.URL, anything else (including a zero-value Settings
 // that never went through LoadSettings, e.g. in tests) defaults to the
 // in-memory backend, matching JobsConfiguration's own "LOCAL" default.
-func newJobsBackend(settings *Settings, logger zerolog.Logger) jobs.Backend {
+func newJobsBackend(settings *Settings, redisClient redis.UniversalClient, logger zerolog.Logger) jobs.Backend {
 	if settings != nil && settings.General.Queue == "rpc" && settings.General.RPC.IsClient() {
 		return jobs.NewRemoteBackend(settings.General.RPC.URL)
 	}
 	if settings != nil && strings.EqualFold(settings.General.Queue, "redis") {
-		backend := jobs.NewRedisBackend(settings.General.Redis, settings.General.Cluster)
+		backend := jobs.NewRedisBackend(redisClient, settings.General.Cluster)
 		backend.Logger = logger
 		return backend
 	}
@@ -89,9 +94,9 @@ func newJobsBackend(settings *Settings, logger zerolog.Logger) jobs.Backend {
 // configured - without it, there is by definition only one process to
 // coordinate, so a NoopLocker is both correct and avoids depending on a
 // Redis that was never set up.
-func newLocker(settings *Settings) lock.Locker {
-	if settings != nil && len(settings.General.Redis) > 0 {
-		return lock.NewRedisLocker(settings.General.Redis, settings.General.Cluster)
+func newLocker(settings *Settings, redisClient redis.UniversalClient) lock.Locker {
+	if redisClient != nil {
+		return lock.NewRedisLocker(redisClient, settings.General.Cluster)
 	}
 	return lock.NoopLocker{}
 }

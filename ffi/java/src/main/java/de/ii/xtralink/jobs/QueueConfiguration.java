@@ -7,7 +7,11 @@ public record QueueConfiguration(
     String executor,
     Identifiers.Queue queue,
     java.util.Optional<String> cluster,
-    java.util.List<String> redis
+    java.util.List<String> redis,
+    java.util.Optional<String> redisUser,
+    java.util.Optional<String> redisPassword,
+    java.util.Optional<Integer> redisDb,
+    java.util.Optional<RedisTls> redisTls
   ) {
 
 public QueueConfiguration(
@@ -15,13 +19,21 @@ public QueueConfiguration(
   String executor,
   Identifiers.Queue queue,
   java.util.Optional<String> cluster,
-  java.util.List<String> redis
+  java.util.List<String> redis,
+  java.util.Optional<String> redisUser,
+  java.util.Optional<String> redisPassword,
+  java.util.Optional<Integer> redisDb,
+  java.util.Optional<RedisTls> redisTls
 ) {
   this.concurrency = concurrency;
   this.executor = executor;
   this.queue = queue;
   this.cluster = cluster;
   this.redis = redis;
+  this.redisUser = redisUser;
+  this.redisPassword = redisPassword;
+  this.redisDb = redisDb;
+  this.redisTls = redisTls;
 }
   
 }

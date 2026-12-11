@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/ldproxy/xtralink/lib/drivers"
+	"github.com/ldproxy/xtralink/lib/redisconn"
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
 
@@ -53,9 +54,9 @@ type GeneralConfig struct {
 	// MaxConcurrent is the maximum number of partial jobs a Runner processes
 	// at once. Default: 1.
 	MaxConcurrent int `yaml:"maxConcurrent,omitempty"`
-	// Redis is a list of "host:port" entries. A single entry connects to
-	// one node; more than one switches to cluster mode.
-	Redis []string `yaml:"redis,omitempty"`
+	// Redis is the connection to Redis/Valkey. A plain list of "host:port"
+	// entries is shorthand for its nodes (s. foldRedisShorthand).
+	Redis redisconn.Config `yaml:"redis,omitempty"`
 }
 
 type RPCConfig struct {
@@ -287,6 +288,7 @@ func LoadSettings(path string) (*Settings, error) {
 		if err := expandEnv(&root); err != nil {
 			return nil, fmt.Errorf("could not load config: %w", err)
 		}
+		foldRedisShorthand(root.Content[0])
 
 		// An unrecognized key is an error rather than something silently
 		// ignored: a misspelled or renamed setting should say so at load,
@@ -405,6 +407,39 @@ func validateAndNormalize(settings *Settings) error {
 	return nil
 }
 
+// foldRedisShorthand turns `redis: [a, b]` into `redis: {nodes: [a, b]}`
+// in the tree, before it is checked and decoded as a redisconn.Config.
+func foldRedisShorthand(document *yaml.Node) {
+	settings := mappingValue(document, "settings")
+	redis := mappingValue(settings, "redis")
+	if redis == nil || redis.Kind != yaml.SequenceNode {
+		return
+	}
+	nodes := *redis
+	*redis = yaml.Node{
+		Kind:   yaml.MappingNode,
+		Tag:    "!!map",
+		Line:   nodes.Line,
+		Column: nodes.Column,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "nodes", Line: nodes.Line, Column: nodes.Column},
+			&nodes,
+		},
+	}
+}
+
+func mappingValue(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
 func validateAndNormalizeJobQueue(cfg *GeneralConfig) error {
 	cfg.Queue = strings.ToLower(strings.TrimSpace(cfg.Queue))
 	if cfg.Queue == "" {
@@ -428,14 +463,11 @@ func validateAndNormalizeJobQueue(cfg *GeneralConfig) error {
 		return fmt.Errorf("settings.maxConcurrent must be >= 0, got %d", cfg.MaxConcurrent)
 	}
 
-	for i, n := range cfg.Redis {
-		cfg.Redis[i] = strings.TrimSpace(n)
-		if cfg.Redis[i] == "" {
-			return fmt.Errorf("settings.redis[%d] is empty", i)
-		}
+	if err := cfg.Redis.Normalize("settings.redis"); err != nil {
+		return err
 	}
-	if cfg.Queue == "redis" && len(cfg.Redis) == 0 {
-		return fmt.Errorf("settings.queue=redis requires at least one entry in settings.redis")
+	if cfg.Queue == "redis" && !cfg.Redis.IsConfigured() {
+		return fmt.Errorf("settings.queue=redis requires at least one entry in settings.redis.nodes")
 	}
 
 	return nil

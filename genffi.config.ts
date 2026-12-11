@@ -106,7 +106,34 @@ export namespace GenModel {
       queue: Enums.Queue;
       /** @optional */
       cluster: string;
+      /** host:port entries; more than one switches to cluster mode */
       redis: string[];
+      /** @optional */
+      redisUser: string;
+      /** @optional */
+      redisPassword: string;
+      /**
+       * @optional
+       * @TJS-type integer
+       */
+      redisDb: number;
+      /**
+       * Present, even empty, turns TLS on.
+       * @optional
+       */
+      redisTls: RedisTls;
+    };
+    export type RedisTls = {
+      /** PEM file the server certificate is verified against, instead of the system roots. @optional */
+      ca: string;
+      /** PEM file of a client certificate, with key. @optional */
+      cert: string;
+      /** @optional */
+      key: string;
+      /** @optional */
+      serverName: string;
+      /** @optional */
+      insecureSkipVerify: boolean;
     };
 
     export type BaseJob = {

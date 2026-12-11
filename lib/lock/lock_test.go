@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 func requireRedis(t *testing.T) *RedisLocker {
@@ -14,7 +15,7 @@ func requireRedis(t *testing.T) *RedisLocker {
 	if addr == "" {
 		addr = "localhost:6379"
 	}
-	l := NewRedisLocker([]string{addr}, "")
+	l := NewRedisLocker(redis.NewClient(&redis.Options{Addr: addr}), "")
 	if err := l.client.Ping(context.Background()).Err(); err != nil {
 		// CI sets REQUIRE_REDIS so a missing Redis fails the build instead
 		// of quietly skipping these tests.

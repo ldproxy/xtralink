@@ -29,6 +29,20 @@ Main commands:
 ```yaml
 settings:
   targetDir: .
+  queue: local|redis|rpc # optional (default: local)
+  cluster: "..." # optional, scopes Redis keys (default: hostname)
+  redis: # needed for queue: redis; also enables the workflow lock
+    nodes: ["host:6379"] # more than one switches to cluster mode
+    user: "..." # optional, ACL user
+    password: "..." # optional, e.g. ${REDIS_PASSWORD}
+    db: 0 # optional, single node only
+    tls: # optional; present (even empty) turns TLS on
+      ca: "..." # optional, PEM file; default: system roots
+      cert: "..." # optional, client certificate (PEM), with key
+      key: "..."
+      serverName: "..." # optional, when it differs from the node host
+      insecureSkipVerify: false
+  # shorthand without auth: redis: ["host:6379"]
 
 credentials:
   - match: "..." # URL prefix the login is used for
@@ -242,6 +256,32 @@ xtralink pkg inspect bplan
   - usage detection based on provider configs under `entities/instances/providers`
   - source classes currently include `GPKG`, `PGIS/DUMP`, and `PGIS/REF`
   - when resolving data-source related values from YAML, substitution defaults are used if available
+
+## Validate command (`validate`)
+
+Checks the config without changing anything: that it loads, that every
+workflow's steps name existing actions and fitting packages, and then each
+connection it names, in parallel.
+
+```bash
+xtralink validate            # exit 1 if anything failed
+xtralink validate --offline  # config and workflows only
+xtralink validate --json     # for CI
+xtralink validate --strict   # warnings fail too
+xtralink validate --timeout 30s
+```
+
+- Packages: the remote can be read with its credentials and the tag exists.
+- Publications: the OCI repository grants a token with push scope (a
+  missing repository passes, the first push creates it).
+- `targetDir`: writable (the nearest existing parent, if not created yet).
+- `rpc.url`: answers as a jobs RPC endpoint.
+- Redis: connect (TLS, auth, every cluster shard), server version (Redis ≥
+  6.0.6 or compatible Valkey), JSON support, `maxmemory-policy` (a warning
+  unless `noeviction`), and access: every command xtralink uses is run on a
+  temporary key below each of its key prefixes and on its channels, so ACL
+  key and channel patterns are tested as they apply. The keys expire after
+  a minute even if validate is interrupted.
 
 ## Push command (`pkg push`)
 

@@ -3,11 +3,15 @@
 package model
 
 type QueueConfiguration struct {
-	Concurrency int      `json:"concurrency"`
-	Executor    string   `json:"executor"`
-	Queue       Queue    `json:"queue"`
-	Cluster     *string  `json:"cluster"`
-	Redis       []string `json:"redis"`
+	Concurrency   int       `json:"concurrency"`
+	Executor      string    `json:"executor"`
+	Queue         Queue     `json:"queue"`
+	Cluster       *string   `json:"cluster"`
+	Redis         []string  `json:"redis"`
+	RedisUser     *string   `json:"redisUser"`
+	RedisPassword *string   `json:"redisPassword"`
+	RedisDb       *int      `json:"redisDb"`
+	RedisTls      *RedisTls `json:"redisTls"`
 }
 
 func NewQueueConfiguration(
@@ -16,13 +20,21 @@ func NewQueueConfiguration(
 	queue Queue,
 	cluster *string,
 	redis []string,
+	redisUser *string,
+	redisPassword *string,
+	redisDb *int,
+	redisTls *RedisTls,
 ) *QueueConfiguration {
 
 	return &QueueConfiguration{
-		Concurrency: concurrency,
-		Executor:    executor,
-		Queue:       queue,
-		Cluster:     cluster,
-		Redis:       redis,
+		Concurrency:   concurrency,
+		Executor:      executor,
+		Queue:         queue,
+		Cluster:       cluster,
+		Redis:         redis,
+		RedisUser:     redisUser,
+		RedisPassword: redisPassword,
+		RedisDb:       redisDb,
+		RedisTls:      redisTls,
 	}
 }

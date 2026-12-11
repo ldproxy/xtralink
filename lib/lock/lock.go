@@ -43,29 +43,27 @@ type RedisLocker struct {
 	keyPrefix string
 }
 
-// NewRedisLocker builds a client for nodes (single Redis/Valkey node, or a
-// cluster if more than one) - the same nodes list app.NewAppContext also
-// passes to jobs.NewRedisBackend, since both share one Redis instance.
+// NewRedisLocker locks through client - in xtralink the same one the job
+// queue uses, since both share one Redis instance.
 //
 // cluster scopes every key this locker uses, so only instances sharing the
-// same configuration contend for the same lock; if empty, it falls back to
-// the hostname (best-effort - left empty if even that fails).
-func NewRedisLocker(nodes []string, cluster string) *RedisLocker {
+// same configuration contend for the same lock (s. KeyPrefix).
+func NewRedisLocker(client redis.UniversalClient, cluster string) *RedisLocker {
+	return &RedisLocker{client: client, keyPrefix: KeyPrefix(cluster)}
+}
+
+// KeyPrefix starts every lock key of cluster. Without a cluster it falls
+// back to the hostname (best-effort - left out if even that fails).
+func KeyPrefix(cluster string) string {
 	if cluster == "" {
 		if host, err := os.Hostname(); err == nil {
 			cluster = host
 		}
 	}
-
-	prefix := "xtrasync:locks:"
-	if cluster != "" {
-		prefix += cluster + ":"
+	if cluster == "" {
+		return "xtrasync:locks:"
 	}
-
-	return &RedisLocker{
-		client:    redis.NewUniversalClient(&redis.UniversalOptions{Addrs: nodes}),
-		keyPrefix: prefix,
-	}
+	return "xtrasync:locks:" + cluster + ":"
 }
 
 func (r *RedisLocker) Acquire(ctx context.Context, id string) (func(), bool, error) {

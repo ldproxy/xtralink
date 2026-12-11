@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -129,4 +130,18 @@ func TestRPCHandler_RejectsMalformedRequests(t *testing.T) {
 func isRPCError(err error, code int) bool {
 	var rpcErr *RPCError
 	return errors.As(err, &rpcErr) && rpcErr.Code == code
+}
+
+func TestRemoteBackend_Check(t *testing.T) {
+	server := httptest.NewServer(NewRPCHandler(NewMemoryBackend()))
+	defer server.Close()
+	if err := NewRemoteBackend(server.URL).Check(); err != nil {
+		t.Errorf("Check against a handler: %v", err)
+	}
+
+	notRPC := httptest.NewServer(http.NotFoundHandler())
+	defer notRPC.Close()
+	if err := NewRemoteBackend(notRPC.URL).Check(); err == nil {
+		t.Error("Check against a plain 404 server passed")
+	}
 }

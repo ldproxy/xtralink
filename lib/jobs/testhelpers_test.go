@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
 // requireRedis skips the test if no Redis instance is reachable, so `go
@@ -25,7 +26,9 @@ func requireRedis(t *testing.T) *RedisBackend {
 	// test's or with a real instance's, and can all be deleted afterwards.
 	// Two calls in one test share it, which is how tests stand in for two
 	// processes on the same queue.
-	b := NewRedisBackend([]string{addr}, testCluster(t))
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	client.AddHook(sentCommands)
+	b := NewRedisBackend(client, testCluster(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if err := b.client.Ping(ctx).Err(); err != nil {

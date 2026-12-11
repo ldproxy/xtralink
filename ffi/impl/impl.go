@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	api "github.com/ldproxy/xtralink/ffi/api"
 	"github.com/ldproxy/xtralink/lib/jobs"
+	"github.com/ldproxy/xtralink/lib/redisconn"
 	model "github.com/ldproxy/xtralink/model"
 )
 
@@ -50,7 +51,10 @@ func (s *JobQueue) Start(cfg model.QueueConfiguration) (err error) {
 		return nil
 	}
 
-	s.backend = s.backendFor(cfg)
+	s.backend, err = s.backendFor(cfg)
+	if err != nil {
+		return err
+	}
 	s.runner.Backend = s.backend
 	s.runner.Concurrency = cfg.Concurrency
 	s.runner.Executor = cfg.Executor
@@ -73,18 +77,51 @@ func (s *JobQueue) Start(cfg model.QueueConfiguration) (err error) {
 // earlier Start is kept, because it holds the queue itself; a Redis backend
 // was closed by Stop and keeps nothing worth reusing, since its state lives
 // in Redis.
-func (s *JobQueue) backendFor(cfg model.QueueConfiguration) jobs.Backend {
+func (s *JobQueue) backendFor(cfg model.QueueConfiguration) (jobs.Backend, error) {
 	if cfg.Queue == model.QueueREDIS {
-		cluster := ""
-		if cfg.Cluster != nil {
-			cluster = *cfg.Cluster
+		redisConfig, err := redisConfigOf(cfg)
+		if err != nil {
+			return nil, err
 		}
-		return jobs.NewRedisBackend(cfg.Redis, cluster)
+		return jobs.NewRedisBackend(redisConfig.NewClient(), deref(cfg.Cluster)), nil
 	}
 	if memory, ok := s.backend.(*jobs.MemoryBackend); ok {
-		return memory
+		return memory, nil
 	}
-	return jobs.NewMemoryBackend()
+	return jobs.NewMemoryBackend(), nil
+}
+
+// redisConfigOf checks the connection the same way the config file's
+// settings.redis is checked, so that a missing certificate fails Start
+// rather than the first command.
+func redisConfigOf(cfg model.QueueConfiguration) (redisconn.Config, error) {
+	config := redisconn.Config{
+		Nodes:    cfg.Redis,
+		User:     deref(cfg.RedisUser),
+		Password: deref(cfg.RedisPassword),
+		DB:       deref(cfg.RedisDb),
+	}
+	if tls := cfg.RedisTls; tls != nil {
+		config.TLS = &redisconn.TLSConfig{
+			CA:                 deref(tls.Ca),
+			Cert:               deref(tls.Cert),
+			Key:                deref(tls.Key),
+			ServerName:         deref(tls.ServerName),
+			InsecureSkipVerify: deref(tls.InsecureSkipVerify),
+		}
+	}
+	if !config.IsConfigured() {
+		return config, fmt.Errorf("queue REDIS needs at least one entry in redis")
+	}
+	return config, config.Normalize("redis")
+}
+
+func deref[T any](value *T) T {
+	var zero T
+	if value == nil {
+		return zero
+	}
+	return *value
 }
 
 // Stops the dispatch loop but keeps runner and registrations, so a later Start

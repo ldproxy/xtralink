@@ -245,8 +245,8 @@ settings:
 	if settings.General.MaxConcurrent != 4 {
 		t.Errorf("JobQueue.MaxConcurrent = %d, want 4", settings.General.MaxConcurrent)
 	}
-	if len(settings.General.Redis) != 2 || settings.General.Redis[0] != "localhost:6379" || settings.General.Redis[1] != "localhost:6380" {
-		t.Errorf("JobQueue.Redis = %v", settings.General.Redis)
+	if nodes := settings.General.Redis.Nodes; len(nodes) != 2 || nodes[0] != "localhost:6379" || nodes[1] != "localhost:6380" {
+		t.Errorf("Redis.Nodes = %v", nodes)
 	}
 }
 
@@ -474,5 +474,45 @@ packages:
 	}
 	if !strings.Contains(err.Error(), "targetDir") {
 		t.Errorf("error %q should name the key that moved", err.Error())
+	}
+}
+
+func TestLoadSettings_ParsesRedisMapping(t *testing.T) {
+	t.Setenv("REDIS_PASSWORD", "s3cret")
+	path := writeConfig(t, minimalPackage+`
+settings:
+  queue: redis
+  redis:
+    nodes: [redis-1:6379]
+    user: xtralink
+    password: ${REDIS_PASSWORD}
+    db: 2
+    tls:
+      serverName: redis.internal
+`)
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	redis := settings.General.Redis
+	if len(redis.Nodes) != 1 || redis.User != "xtralink" || redis.Password != "s3cret" || redis.DB != 2 {
+		t.Errorf("Redis = %+v", redis)
+	}
+	if tls := redis.Options().TLSConfig; tls == nil || tls.ServerName != "redis.internal" {
+		t.Errorf("TLSConfig = %+v", tls)
+	}
+}
+
+func TestLoadSettings_UnknownRedisKeyIsError(t *testing.T) {
+	for name, block := range map[string]string{
+		"redis":     "  redis:\n    nodes: [a:1]\n    passwrd: x\n",
+		"redis.tls": "  redis:\n    nodes: [a:1]\n    tls:\n      certificate: x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, minimalPackage+"\nsettings:\n"+block)
+			if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), "not found") {
+				t.Fatalf("error = %v, want an unknown-field error", err)
+			}
+		})
 	}
 }
