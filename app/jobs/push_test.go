@@ -1,15 +1,12 @@
 package jobs
 
 import (
-	"bytes"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/jobs"
 	"github.com/ldproxy/xtralink/model"
-	"github.com/rs/zerolog"
 )
 
 func TestParseInputs_RejectsInvalidJSON(t *testing.T) {
@@ -278,22 +275,25 @@ func TestPush_JobDefinitionFillsUnsetExclusiveFields(t *testing.T) {
 	}
 }
 
-// A client in rpc client mode may not know the kind it pushes; the server
-// owning the queue fills in what its own definition says.
-func TestWithDefinitions_FillsJobsPushedByClientsWithoutDefinitions(t *testing.T) {
+// A pusher without definitions pushes the kind bare; the processor's
+// registration, derived from its definition the same way, fills it.
+func TestPush_WithoutDefinitionsGetsTheRegisteredDefaults(t *testing.T) {
 	exclusive := true
-	owner := &fakeBackend{}
-	settings := &app.Settings{JobDefinitions: []app.JobDefinition{
+	processor := &app.Settings{JobDefinitions: []app.JobDefinition{
 		{Kind: "upgrade", Workflow: "upgrade", Exclusive: &exclusive, CarryOutputs: []string{"applied"}},
 	}}
-	served := WithDefinitions(owner, settings, zerolog.Nop())
+	backend := jobs.NewMemoryBackend()
+	if err := backend.RegisterKind("upgrade", *KindDefaults(processor, "upgrade")); err != nil {
+		t.Fatalf("RegisterKind: %v", err)
+	}
 
-	client := &app.AppContext{Jobs: served, Settings: &app.Settings{}}
-	if _, err := Push(client, PushRequest{JobConfiguration: model.JobConfiguration{Kind: "upgrade"}}); err != nil {
+	pusher := &app.AppContext{Jobs: backend, Settings: &app.Settings{}}
+	job, err := Push(pusher, PushRequest{JobConfiguration: model.JobConfiguration{Kind: "upgrade"}})
+	if err != nil {
 		t.Fatalf("Push: %v", err)
 	}
 
-	got := owner.pushedJob
+	got, _ := backend.GetJob(job.Id)
 	if len(got.Partials) != 1 || got.Partials[0] != "upgrade" {
 		t.Errorf("Partials = %v, want [upgrade]", got.Partials)
 	}
@@ -305,28 +305,8 @@ func TestWithDefinitions_FillsJobsPushedByClientsWithoutDefinitions(t *testing.T
 	}
 }
 
-func TestPush_WarnsAboutAJobNothingCanRun(t *testing.T) {
-	var logged bytes.Buffer
-	appCtx := &app.AppContext{Jobs: &fakeBackend{}, Settings: &app.Settings{}, Logger: zerolog.New(&logged)}
-
-	if _, err := Push(appCtx, PushRequest{JobConfiguration: model.JobConfiguration{Kind: "unknown"}}); err != nil {
-		t.Fatalf("Push: %v", err)
-	}
-	if !strings.Contains(logged.String(), "nothing to run") {
-		t.Errorf("expected a warning, logged: %q", logged.String())
-	}
-}
-
-// In client mode the server may know the kind, so only it can tell.
-func TestPush_RPCClientLeavesTheWarningToTheServer(t *testing.T) {
-	var logged bytes.Buffer
-	settings := &app.Settings{General: app.GeneralConfig{Queue: "rpc", RPC: app.RPCConfig{URL: "http://queue/"}}}
-	appCtx := &app.AppContext{Jobs: &fakeBackend{}, Settings: settings, Logger: zerolog.New(&logged)}
-
-	if _, err := Push(appCtx, PushRequest{JobConfiguration: model.JobConfiguration{Kind: "unknown"}}); err != nil {
-		t.Fatalf("Push: %v", err)
-	}
-	if logged.Len() > 0 {
-		t.Errorf("expected no warning on the client, logged: %q", logged.String())
+func TestKindDefaults_OfAKindWithoutDefinitionIsNil(t *testing.T) {
+	if got := KindDefaults(&app.Settings{}, "unknown"); got != nil {
+		t.Errorf("KindDefaults = %+v, want nil", got)
 	}
 }

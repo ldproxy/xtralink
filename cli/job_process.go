@@ -40,6 +40,9 @@ func (c *JobProcessCmd) run(appCtx *app.AppContext, ctx context.Context) error {
 // kind configured under jobs:) and processes queued PartialJobs until ctx
 // is cancelled. Shared by `job process` and by `flow run --workers`, which
 // is the same thing in the same process (s. FlowRunCmd).
+//
+// Each kind is registered in the queue first, so Jobs of it pushed by a
+// process without its job definition run all the same.
 func RunJobWorkers(appCtx *app.AppContext, ctx context.Context, kind string) error {
 	kinds, err := kindsToProcess(appCtx, kind)
 	if err != nil {
@@ -60,6 +63,9 @@ func RunJobWorkers(appCtx *app.AppContext, ctx context.Context, kind string) err
 		}
 		runner.Register(processor)
 	}
+	if err := registerKinds(appCtx, kinds); err != nil {
+		return err
+	}
 
 	if queue := appCtx.Settings.General; queue.Queue == "rpc" && !queue.RPC.IsClient() {
 		stopServing, err := serveJobQueue(appCtx, queue.RPC)
@@ -77,6 +83,15 @@ func RunJobWorkers(appCtx *app.AppContext, ctx context.Context, kind string) err
 	return nil
 }
 
+func registerKinds(appCtx *app.AppContext, kinds []string) error {
+	for _, kind := range kinds {
+		if err := appCtx.Jobs.RegisterKind(kind, *appjobs.KindDefaults(appCtx.Settings, kind)); err != nil {
+			return fmt.Errorf("registering kind %s: %w", kind, err)
+		}
+	}
+	return nil
+}
+
 // serveJobQueue exposes this process's queue over JSON-RPC on listen, so
 // executors in client mode can work it, until the returned stop is called.
 func serveJobQueue(appCtx *app.AppContext, rpc app.RPCConfig) (stop func(), err error) {
@@ -85,8 +100,7 @@ func serveJobQueue(appCtx *app.AppContext, rpc app.RPCConfig) (stop func(), err 
 		return nil, fmt.Errorf("serving job queue on %s: %w", rpc.Listen, err)
 	}
 
-	backend := appjobs.WithDefinitions(appCtx.Jobs, appCtx.Settings, appCtx.Logger)
-	handler := &libjobs.RPCHandler{Backend: backend, AllowPush: rpc.AllowPush}
+	handler := &libjobs.RPCHandler{Backend: appCtx.Jobs, AllowPush: rpc.AllowPush}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

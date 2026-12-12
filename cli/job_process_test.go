@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +176,9 @@ jobs:
 	if final == nil {
 		t.Fatal("timed out waiting for the job to finish")
 	}
+	if registered, _ := backend.GetKind("nba-transformation"); registered == nil || len(registered.Partials) != 1 {
+		t.Errorf("registered = %+v, want the kind registered with its own partial", registered)
+	}
 	if final.Status != model.StatusSUCCESSFUL {
 		t.Fatalf("Status = %s, want successful (errors=%v)", final.Status, final.Errors)
 	}
@@ -198,6 +203,27 @@ func TestRunJobWorkers_WithNoJobsConfiguredIsError(t *testing.T) {
 	}
 	if err := RunJobWorkers(appCtx, context.Background(), "no-such-kind"); err == nil {
 		t.Fatal("expected an error for an unknown kind")
+	}
+}
+
+type failingRegistration struct{ *jobs.MemoryBackend }
+
+func (failingRegistration) RegisterKind(string, jobs.KindDefaults) error {
+	return errors.New("store unavailable")
+}
+
+func TestRunJobWorkers_FailsWhenAKindCannotBeRegistered(t *testing.T) {
+	appCtx := &app.AppContext{
+		Logger: zerolog.Nop(),
+		Settings: &app.Settings{
+			JobDefinitions: []app.JobDefinition{{Kind: "step-a", Workflow: "wf"}},
+		},
+		Jobs: failingRegistration{jobs.NewMemoryBackend()},
+	}
+
+	err := RunJobWorkers(appCtx, context.Background(), "step-a")
+	if err == nil || !strings.Contains(err.Error(), "step-a") {
+		t.Fatalf("RunJobWorkers error = %v, want one naming step-a", err)
 	}
 }
 
