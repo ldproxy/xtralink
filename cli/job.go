@@ -16,6 +16,7 @@ type Job struct {
 	List    JobListCmd    `cmd:"" help:"List all jobs"`
 	Process JobProcessCmd `cmd:"" help:"Run the job runner for one PartialJob kind (or \"*\" for all) until stopped"`
 	State   JobStateCmd   `cmd:"" help:"Show or reset what an exclusive kind carries from one job to the next"`
+	Kind    JobKindCmd    `cmd:"" help:"Show what the processors of a kind registered in the queue"`
 }
 
 type JobPushCmd struct {
@@ -133,5 +134,29 @@ func (c *JobStateResetCmd) Run(appCtx *app.AppContext) error {
 		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("state reset failed")
 		return err
 	}
+	return nil
+}
+
+type JobKindCmd struct {
+	Get JobKindGetCmd `cmd:"" help:"Print the registered defaults of a kind as JSON (null if no processor has registered it)"`
+}
+
+type JobKindGetCmd struct {
+	Kind string `arg:"" help:"Job kind"`
+}
+
+func (c *JobKindGetCmd) Run(appCtx *app.AppContext) error {
+	defaults, err := jobs.GetKind(appCtx, c.Kind)
+	if err != nil {
+		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("kind get failed")
+		return err
+	}
+
+	raw, err := json.MarshalIndent(defaults, "", "  ")
+	if err != nil {
+		return fmt.Errorf("could not encode registered defaults as json: %w", err)
+	}
+
+	fmt.Println(string(raw))
 	return nil
 }

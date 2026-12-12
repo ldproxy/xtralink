@@ -1,0 +1,21 @@
+package jobs
+
+import (
+	"testing"
+
+	"github.com/ldproxy/xtralink/app"
+	"github.com/ldproxy/xtralink/lib/jobs"
+)
+
+func TestGetKind_ReturnsTheRegisteredEntry(t *testing.T) {
+	backend := &fakeBackend{}
+	_ = backend.RegisterKind("sync", jobs.KindDefaults{Partials: []string{"sync"}})
+
+	defaults, err := GetKind(&app.AppContext{Jobs: backend}, "sync")
+	if err != nil || defaults == nil || defaults.Partials[0] != "sync" {
+		t.Errorf("GetKind = %+v, %v, want sync's entry", defaults, err)
+	}
+	if defaults, err := GetKind(&app.AppContext{Jobs: backend}, "unknown"); err != nil || defaults != nil {
+		t.Errorf("GetKind of an unregistered kind = %+v, %v, want nil", defaults, err)
+	}
+}
