@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
 
+	"github.com/ldproxy/xtralink/lib/redisconn"
 	"github.com/ldproxy/xtralink/model"
 )
 
@@ -30,10 +30,10 @@ type RedisBackend struct {
 	client redis.UniversalClient
 
 	// Redis key schema, analogous to JobQueueBackendRedis.java but
-	// namespaced under xtrasync (not xtraplatform) to avoid colliding with a
+	// namespaced under xtralink (not xtraplatform) to avoid colliding with a
 	// real xtraplatform instance sharing the same Redis. Each key is scoped
-	// by cluster (s. NewRedisBackend), so only instances sharing the same
-	// configuration - and thus the same cluster - share a queue.
+	// by cluster (s. redisconn.Namespace), so only instances sharing the
+	// same configuration - and thus the same cluster - share a queue.
 	keyPriorities string
 	keyQueue      string
 	keyPartial    string
@@ -81,24 +81,9 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 	}
 }
 
-// RedisKeyPrefix starts every key and channel of cluster's queue. Without a
-// cluster it falls back to the hostname (best-effort - left out if even
-// that fails).
-//
-// The braces are a Redis Cluster hash tag: they put every key of one queue
-// in the same slot, which its transactions need (a WATCH on a PartialJob
-// with an LREM on the taken list, for one) and which lets KEYS find them
-// all on one node (s. keys).
+// RedisKeyPrefix starts every key and channel of cluster's queue.
 func RedisKeyPrefix(cluster string) string {
-	if cluster == "" {
-		if host, err := os.Hostname(); err == nil {
-			cluster = host
-		}
-	}
-	if cluster == "" {
-		return "xtrasync:{jobs}:"
-	}
-	return "xtrasync:jobs:{" + cluster + "}:"
+	return redisconn.Namespace(cluster) + "jobs:"
 }
 
 // RedisChannels are the pub/sub channels of cluster's queue.

@@ -44,9 +44,9 @@ settings:
       serverName: "..." # optional, when it differs from the node host; for a cluster behind a service, the service name
       insecureSkipVerify: false
   # shorthand without auth: redis: ["host:6379"]
-  # Queue keys are named xtrasync:jobs:{<cluster>}:... - the braces keep a
-  # queue in one Redis Cluster hash slot. Earlier versions used
-  # xtrasync:jobs:<cluster>:..., so drain the queue before upgrading.
+  # Keys and channels are named xtralink:{<cluster>}:... - the braces keep
+  # them in one Redis Cluster hash slot. Earlier versions used xtrasync:...,
+  # so drain the queue before upgrading.
 
 credentials:
   - match: "..." # URL prefix the login is used for
@@ -290,8 +290,8 @@ xtralink validate --timeout 30s
 An ACL user needs, for `<cluster>` as in `settings.cluster`:
 
 ```
-ACL SETUSER xtralink on >... ~xtrasync:jobs:{<cluster>}:* ~xtrasync:locks:<cluster>:*
-  &xtrasync:jobs:{<cluster>}:* -@all +@connection
+ACL SETUSER xtralink on >... ~xtralink:{<cluster>}:* &xtralink:{<cluster>}:*
+  -@all +@connection
   +set +expire +del +keys +json.set +json.get +json.del +json.arrappend
   +json.numincrby +rpush +lpush +lrange +lpos +lrem +zadd +zrevrange
   +watch +multi +exec +unwatch +publish +subscribe

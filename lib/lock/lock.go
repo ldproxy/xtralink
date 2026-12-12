@@ -8,10 +8,11 @@ package lock
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/ldproxy/xtralink/lib/redisconn"
 )
 
 // Locker claims exclusive ownership of an id for as long as the caller
@@ -52,18 +53,9 @@ func NewRedisLocker(client redis.UniversalClient, cluster string) *RedisLocker {
 	return &RedisLocker{client: client, keyPrefix: KeyPrefix(cluster)}
 }
 
-// KeyPrefix starts every lock key of cluster. Without a cluster it falls
-// back to the hostname (best-effort - left out if even that fails).
+// KeyPrefix starts every lock key of cluster.
 func KeyPrefix(cluster string) string {
-	if cluster == "" {
-		if host, err := os.Hostname(); err == nil {
-			cluster = host
-		}
-	}
-	if cluster == "" {
-		return "xtrasync:locks:"
-	}
-	return "xtrasync:locks:" + cluster + ":"
+	return redisconn.Namespace(cluster) + "locks:"
 }
 
 func (r *RedisLocker) Acquire(ctx context.Context, id string) (func(), bool, error) {

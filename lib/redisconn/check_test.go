@@ -36,7 +36,7 @@ func redisAddr(t *testing.T) string {
 }
 
 func testScope() Scope {
-	prefix := "xtrasync:test-" + uuid.NewString()[:8] + ":"
+	prefix := "xtralink:test-" + uuid.NewString()[:8] + ":"
 	return Scope{KeyPrefixes: []string{prefix + "jobs:", prefix + "locks:"}, Channels: []string{prefix + "events:work"}}
 }
 
