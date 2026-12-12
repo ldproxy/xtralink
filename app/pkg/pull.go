@@ -16,7 +16,7 @@ func Pull(appCtx *app.AppContext, pkgId string) error {
 		return fmt.Errorf("drivers factory is nil")
 	}
 	if len(appCtx.Settings.Packages) == 0 {
-		return fmt.Errorf("no remotes configured")
+		return fmt.Errorf("no packages configured")
 	}
 	if pkgId != "" && !appCtx.Settings.HasPackage(pkgId) {
 		return fmt.Errorf("remote with id '%s' not found", pkgId)

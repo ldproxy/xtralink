@@ -33,7 +33,8 @@ type Options struct {
 // directory, then each service in config order - however the connecting
 // checks, which run in parallel, finish.
 func Run(ctx context.Context, appCtx *app.AppContext, opts Options) []check.Result {
-	results := checkWorkflows(appCtx)
+	results := checkDefinesSomething(appCtx.Settings)
+	results = append(results, checkWorkflows(appCtx)...)
 	if opts.Offline {
 		return append(results, check.Skipped("connections", "all", "--offline"))
 	}
@@ -91,6 +92,17 @@ func runParallel(ctx context.Context, checks []func(context.Context) []check.Res
 // checkWorkflows runs what a workflow run checks first, which loading the
 // config cannot: whether each step's action exists and its params name
 // packages of the right type.
+// checkDefinesSomething only warns: a config without definitions is valid,
+// since commands taking everything from their arguments need none, and
+// every command that does need a definition says so when run.
+func checkDefinesSomething(settings *app.Settings) []check.Result {
+	if len(settings.Packages) > 0 || len(settings.Publications) > 0 ||
+		len(settings.Workflows) > 0 || len(settings.JobDefinitions) > 0 {
+		return nil
+	}
+	return []check.Result{check.Warned("config", "definitions", "no packages, publications, workflows or jobs defined")}
+}
+
 func checkWorkflows(appCtx *app.AppContext) []check.Result {
 	if len(appCtx.Settings.Workflows) == 0 {
 		return nil

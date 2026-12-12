@@ -425,15 +425,15 @@ workflows:
 	}
 }
 
-func TestLoadSettings_EmptyFileStillReportsTheMissingSetting(t *testing.T) {
+func TestLoadSettings_EmptyFileIsAValidConfig(t *testing.T) {
 	path := writeConfig(t, "")
 
-	_, err := LoadSettings(path)
-	if err == nil {
-		t.Fatal("expected an error for an empty config")
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("an empty config should load, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "at least one package is required") {
-		t.Errorf("error %q should name the missing setting, not the empty document", err.Error())
+	if settings.General.TargetDir != "." {
+		t.Errorf("targetDir = %q, want the default \".\"", settings.General.TargetDir)
 	}
 }
 

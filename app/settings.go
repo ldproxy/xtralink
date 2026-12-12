@@ -24,7 +24,7 @@ const ManifestDir = ".xtralink/manifests"
 
 type Settings struct {
 	Credentials    []Credential         `yaml:"credentials,omitempty"`
-	Packages       []Package            `yaml:"packages"`
+	Packages       []Package            `yaml:"packages,omitempty"`
 	Publications   []Publication        `yaml:"publications,omitempty"`
 	Workflows      []workflows.Workflow `yaml:"workflows,omitempty"`
 	General        GeneralConfig        `yaml:"settings,omitempty"`
@@ -312,10 +312,6 @@ func LoadSettings(path string) (*Settings, error) {
 func validateAndNormalize(settings *Settings) error {
 	if settings == nil {
 		return errors.New("settings is nil")
-	}
-
-	if len(settings.Packages) == 0 {
-		return errors.New("at least one package is required")
 	}
 
 	settings.General.TargetDir = strings.TrimSpace(settings.General.TargetDir)

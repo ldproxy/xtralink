@@ -14,11 +14,6 @@ settings:
   queue: redis
   redis: [localhost:6379]
 
-packages:
-  - id: unused         # a config needs at least one package
-    type: FS
-    url: ./remote      # an existing, possibly empty directory
-
 workflows:
   - id: upgrade
     parameters:
@@ -77,7 +72,6 @@ echo "applying $1"
 ## Running it
 
 ```sh
-mkdir -p remote
 chmod +x apply-upgrade
 xtralink job process upgrade &
 for v in 1.0.0 1.0.0 0.9.0 1.1.0-rc.1 1.1.0 1.1.0 1.2.0; do

@@ -78,3 +78,16 @@ settings:
 		t.Error("checking targetDir created it")
 	}
 }
+
+func TestRun_WarnsAboutAConfigWithoutDefinitions(t *testing.T) {
+	results := Run(context.Background(), loadApp(t, ""), Options{Offline: true})
+
+	if results[0].Status != check.Warn || results[0].Name != "definitions" {
+		t.Errorf("first result = %+v, want a definitions warning", results[0])
+	}
+	for _, r := range results {
+		if r.Status == check.Fail {
+			t.Errorf("an empty config should not fail validation: %+v", r)
+		}
+	}
+}
