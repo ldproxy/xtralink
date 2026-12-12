@@ -66,10 +66,19 @@ type Defaults struct {
 // fixed struct fields (Params would have to grow for every new Action type)
 // - they land in Params instead, and each Action interprets its own keys.
 type Step struct {
-	Id          string         `yaml:"id,omitempty" json:"id,omitempty"`
-	Action      string         `yaml:"action" json:"action"`
-	RetryPolicy *RetryPolicy   `yaml:"retry_policy,omitempty" json:"retry_policy,omitempty"`
-	Params      map[string]any `yaml:",inline" json:"-"`
+	Id     string `yaml:"id,omitempty" json:"id,omitempty"`
+	Action string `yaml:"action" json:"action"`
+	// If decides whether the step runs at all: true, false, or a single
+	// ${...} placeholder resolving to either or to null, which skips it
+	// like false (s. ResolveCondition). A skipped step still continues its
+	// branch, with only the reserved outputs (s. ReservedOutputs).
+	If any `yaml:"if,omitempty" json:"if,omitempty"`
+	// ContinueOnError, if it resolves to true like If does, turns the
+	// action failing - after every retry - into reserved outputs
+	// describing the failure, and the branch continues.
+	ContinueOnError any            `yaml:"continue_on_error,omitempty" json:"continue_on_error,omitempty"`
+	RetryPolicy     *RetryPolicy   `yaml:"retry_policy,omitempty" json:"retry_policy,omitempty"`
+	Params          map[string]any `yaml:",inline" json:"-"`
 }
 
 // MarshalJSON writes a Step with its action parameters inline, the way they
@@ -77,7 +86,7 @@ type Step struct {
 // "Params" object, would print a shape no one could paste back into
 // .xtralink.yml.
 func (s Step) MarshalJSON() ([]byte, error) {
-	out := make(map[string]any, len(s.Params)+3)
+	out := make(map[string]any, len(s.Params)+5)
 	for key, value := range s.Params {
 		out[key] = value
 	}
@@ -85,6 +94,12 @@ func (s Step) MarshalJSON() ([]byte, error) {
 		out["id"] = s.Id
 	}
 	out["action"] = s.Action
+	if s.If != nil {
+		out["if"] = s.If
+	}
+	if s.ContinueOnError != nil {
+		out["continue_on_error"] = s.ContinueOnError
+	}
 	if s.RetryPolicy != nil {
 		out["retry_policy"] = s.RetryPolicy
 	}

@@ -171,6 +171,8 @@ steps:
     action: pkg:pull
     pkg: ${parameters.pkg}
   - action: cmd:exec
+    if: ${outputs.pulled._ok}
+    continue_on_error: true
     retry_policy:
       limit: 1
       interval_sec: 0
@@ -220,5 +222,11 @@ steps:
 	}
 	if policy, ok := second["retry_policy"].(map[string]any); !ok || policy["limit"] != float64(1) {
 		t.Errorf("second step: retry_policy = %v", second["retry_policy"])
+	}
+	if second["if"] != "${outputs.pulled._ok}" || second["continue_on_error"] != true {
+		t.Errorf("second step: if/continue_on_error = %v/%v", second["if"], second["continue_on_error"])
+	}
+	if _, ok := first["if"]; ok {
+		t.Errorf("first step declares no if, so none should be printed: %+v", first)
 	}
 }

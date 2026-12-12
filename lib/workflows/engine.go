@@ -145,26 +145,22 @@ func (r *runner) from(steps []Step, index int, vars map[string]any) ([]map[strin
 	stepId := step.EffectiveId(index)
 	stepLogger := r.logger.With().Str("step", stepId).Str("action", step.Action).Logger()
 
-	stepLogger.Debug().Int("index", index).Msg("step starting")
-	started := time.Now()
-
-	result, err := r.step(step, stepLogger, vars)
+	outputSets, err := r.outcome(step, stepLogger, vars, index)
 	if err != nil {
 		return nil, &StepError{Index: index, StepId: stepId, Action: step.Action, Err: err}
 	}
-	stepLogger.Debug().Dur("duration", time.Since(started)).Int("outputs", len(result.Outputs)).Msg("step finished")
 
 	var leaves []map[string]any
-	for branch, outputSet := range result.Outputs {
-		if len(result.Outputs) > 1 {
-			stepLogger.Debug().Int("branch", branch+1).Int("of", len(result.Outputs)).
+	for branch, outputSet := range outputSets {
+		if len(outputSets) > 1 {
+			stepLogger.Debug().Int("branch", branch+1).Int("of", len(outputSets)).
 				Interface("output", outputSet).Msg("branch starting")
 		}
 
 		branchVars := withOutput(vars, stepId, outputSet)
 		branchLeaves, err := r.from(steps, index+1, branchVars)
 		if err != nil {
-			if len(result.Outputs) > 1 {
+			if len(outputSets) > 1 {
 				return nil, fmt.Errorf("branch %s=%v: %w", stepId, outputSet, err)
 			}
 			return nil, err
@@ -175,46 +171,101 @@ func (r *runner) from(steps []Step, index int, vars map[string]any) ([]map[strin
 	return leaves, nil
 }
 
-// step resolves the Step's Action and parameters, then runs it, retrying on
-// error per the effective RetryPolicy (the Step's own, or the Workflow's
-// Defaults if the Step has none - s. effectiveRetryPolicy).
-func (r *runner) step(step Step, stepLogger zerolog.Logger, vars map[string]any) (StepResult, error) {
+// outcome decides what the step contributes to its branch: the output sets
+// of its action, each with the reserved outputs added, or a single set of
+// only reserved outputs if the step was skipped or failed under
+// continue_on_error. An error returned here fails the run.
+func (r *runner) outcome(step Step, stepLogger zerolog.Logger, vars map[string]any, index int) ([]map[string]any, error) {
+	runs, err := ResolveCondition(step.If, vars)
+	if err != nil {
+		return nil, fmt.Errorf("if: %w", err)
+	}
+	if step.If != nil && !runs {
+		stepLogger.Debug().Int("index", index).Msg("step skipped")
+		return []map[string]any{skippedOutputs()}, nil
+	}
+
+	stepLogger.Debug().Int("index", index).Msg("step starting")
+	started := time.Now()
+
+	action, params, err := r.prepare(step, stepLogger, vars)
+	if err != nil {
+		return nil, err
+	}
+	result, runErr := r.run(action, params, effectiveRetryPolicy(step, r.defaults), stepLogger)
+	if err := checkReservedNames(result); err != nil {
+		return nil, err
+	}
+
+	if runErr != nil {
+		continues, err := ResolveCondition(step.ContinueOnError, vars)
+		if err != nil {
+			return nil, fmt.Errorf("continue_on_error: %w", err)
+		}
+		if !continues {
+			return nil, runErr
+		}
+		stepLogger.Warn().Err(runErr).Msg("step failed, continuing")
+		var reported map[string]any
+		if len(result.Outputs) > 0 {
+			reported = result.Outputs[0]
+		}
+		return []map[string]any{failedOutputs(reported, runErr)}, nil
+	}
+
+	stepLogger.Debug().Dur("duration", time.Since(started)).Int("outputs", len(result.Outputs)).Msg("step finished")
+	outputSets := make([]map[string]any, len(result.Outputs))
+	for i, outputSet := range result.Outputs {
+		outputSets[i] = succeededOutputs(outputSet)
+	}
+	return outputSets, nil
+}
+
+// prepare looks up the Step's Action and resolves its parameters. What
+// fails here is the configuration, not the action, which is why
+// continue_on_error does not apply to it.
+func (r *runner) prepare(step Step, stepLogger zerolog.Logger, vars map[string]any) (Action, map[string]any, error) {
 	action, err := r.registry.Lookup(step.Action)
 	if err != nil {
-		return StepResult{}, err
+		return nil, nil, err
 	}
 
 	resolved, err := ResolveValue(step.Params, vars)
 	if err != nil {
-		return StepResult{}, fmt.Errorf("resolving params: %w", err)
+		return nil, nil, fmt.Errorf("resolving params: %w", err)
 	}
 	params, _ := resolved.(map[string]any)
 	stepLogger.Trace().Interface("params", params).Msg("step params resolved")
+	return action, params, nil
+}
 
-	policy := effectiveRetryPolicy(step, r.defaults)
+// run runs the Action, retrying on error per the effective RetryPolicy. On
+// failure it returns the last attempt's result alongside the error, for
+// whatever outputs the action reported before failing (s. Action.Run).
+func (r *runner) run(action Action, params map[string]any, policy *RetryPolicy, stepLogger zerolog.Logger) (StepResult, error) {
 	attempts := 1
 	if policy != nil && policy.Limit > 0 {
 		attempts = policy.Limit + 1
 	}
 
-	var lastErr error
+	var result StepResult
+	var err error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
 			delay := retryDelay(*policy, attempt)
-			stepLogger.Warn().Err(lastErr).Int("attempt", attempt).Int("of", attempts).
+			stepLogger.Warn().Err(err).Int("attempt", attempt).Int("of", attempts).
 				Dur("retry_in", delay).Msg("step attempt failed, retrying")
 			time.Sleep(delay)
 		}
-		result, err := action.Run(&StepContext{Params: params, Logger: stepLogger})
+		result, err = action.Run(&StepContext{Params: params, Logger: stepLogger})
 		if err == nil {
 			return result, nil
 		}
-		lastErr = err
 	}
 	if attempts > 1 {
-		return StepResult{}, fmt.Errorf("after %d attempts: %w", attempts, lastErr)
+		return result, fmt.Errorf("after %d attempts: %w", attempts, err)
 	}
-	return StepResult{}, lastErr
+	return result, err
 }
 
 // effectiveRetryPolicy: a Step's own retry_policy, if set, replaces the

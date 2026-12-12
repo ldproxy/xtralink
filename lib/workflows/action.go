@@ -26,6 +26,11 @@ type StepContext struct {
 // in lib/jobs: it declares which action name it handles and does the actual
 // work. New Action types register themselves (s. Registry) without the
 // engine needing to change.
+//
+// Run may return a single output set alongside an error, for what it
+// learned before failing; the engine keeps it only for a step that
+// continues on error. No output name may start with "_" (s.
+// IsReservedOutput).
 type Action interface {
 	Type() string
 	Run(ctx *StepContext) (StepResult, error)
