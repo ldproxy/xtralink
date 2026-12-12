@@ -54,3 +54,29 @@ func TestSemverCompareAction_RequiresAVersion(t *testing.T) {
 		t.Errorf("err = %v, want a missing-version error", err)
 	}
 }
+
+func TestSemverCompareAction_Booleans(t *testing.T) {
+	cases := []struct {
+		version, than string
+		want          map[string]bool
+	}{
+		{"1.0.0", "1.0.1", map[string]bool{"older": true, "olderOrEqual": true, "equal": false, "newerOrEqual": false, "newer": false}},
+		{"1.2.3", "1.2.3", map[string]bool{"older": false, "olderOrEqual": true, "equal": true, "newerOrEqual": true, "newer": false}},
+		{"2.0.0", "1.0.0", map[string]bool{"older": false, "olderOrEqual": false, "equal": false, "newerOrEqual": true, "newer": true}},
+		{"1.0.0", "", map[string]bool{"older": false, "olderOrEqual": false, "equal": false, "newerOrEqual": true, "newer": true}},
+	}
+
+	action := &SemverCompareAction{}
+	for _, c := range cases {
+		result, err := action.Run(&workflows.StepContext{Params: map[string]any{"version": c.version, "than": c.than}})
+		if err != nil {
+			t.Errorf("%s vs %q: %v", c.version, c.than, err)
+			continue
+		}
+		for name, want := range c.want {
+			if got := result.Outputs[0][name]; got != want {
+				t.Errorf("%s vs %q: %s = %v, want %v", c.version, c.than, name, got, want)
+			}
+		}
+	}
+}

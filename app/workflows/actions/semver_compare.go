@@ -11,8 +11,9 @@ import (
 
 // SemverCompareAction implements "semver:compare": compares "version"
 // against "than" by semver precedence and exposes the outcome as
-// ${outputs.<step>.order}: "older", "equal" or "newer". Workflows cannot
-// branch, so the step decides nothing itself; a later step acts on order.
+// ${outputs.<step>.order}: "older", "equal" or "newer", and as the booleans
+// older, olderOrEqual, equal, newerOrEqual and newer, which a later step's
+// if can use as they are.
 //
 // An empty "than" means there is nothing to compare against yet, such as a
 // carried version on the first run, and counts as "newer": anything is an
@@ -47,7 +48,14 @@ func (a *SemverCompareAction) Run(ctx *workflows.StepContext) (workflows.StepRes
 
 	ctx.Logger.Debug().Str("version", version).Str("than", than).Str("order", order).Msg("compared versions")
 
-	return workflows.One(map[string]any{"order": order}), nil
+	return workflows.One(map[string]any{
+		"order":        order,
+		"older":        order == "older",
+		"olderOrEqual": order != "newer",
+		"equal":        order == "equal",
+		"newerOrEqual": order != "older",
+		"newer":        order == "newer",
+	}), nil
 }
 
 // semverParam returns the named parameter in the "v"-prefixed form
