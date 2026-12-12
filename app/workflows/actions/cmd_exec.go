@@ -1,8 +1,11 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -23,8 +26,10 @@ import (
 //
 // The command's output is logged line by line at debug level as it arrives
 // (s. logWriter) and is deliberately not exposed as a step output - a
-// following step reads files the command wrote, not its stdout. On failure
-// the tail of that output goes into the error.
+// command that wants to report something writes name=value lines to the
+// file named by $XTRALINK_OUTPUTS instead (s. readOutputsFile), so what it
+// prints for people can change without breaking a workflow. On failure the
+// tail of that output goes into the error.
 type CmdExecAction struct{}
 
 func (a *CmdExecAction) Type() string { return "cmd:exec" }
@@ -43,7 +48,15 @@ func (a *CmdExecAction) Run(ctx *workflows.StepContext) (workflows.StepResult, e
 		return workflows.StepResult{}, fmt.Errorf("cmd:exec: %q resolved to an empty command", cmdStr)
 	}
 
+	outputsFile, err := os.CreateTemp("", "xtralink-outputs-*")
+	if err != nil {
+		return workflows.StepResult{}, fmt.Errorf("cmd:exec: creating the outputs file: %w", err)
+	}
+	outputsFile.Close()
+	defer os.Remove(outputsFile.Name())
+
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "XTRALINK_OUTPUTS="+outputsFile.Name())
 	tail := newTailBuffer(maxTailBytes)
 	stdout := newLogWriter(ctx.Logger, "stdout", tail)
 	stderr := newLogWriter(ctx.Logger, "stderr", tail)
@@ -56,13 +69,61 @@ func (a *CmdExecAction) Run(ctx *workflows.StepContext) (workflows.StepResult, e
 	stdout.Flush()
 	stderr.Flush()
 
+	// Outputs are read even when the command failed: under continue_on_error
+	// the engine keeps them next to the failure, and what a command managed
+	// to report before failing is often what decides what happens next.
+	outputs, outputsErr := readOutputsFile(outputsFile.Name())
+	if outputsErr != nil {
+		outputsErr = fmt.Errorf("cmd:exec: $XTRALINK_OUTPUTS: %w", outputsErr)
+	}
+
 	if err != nil {
-		return workflows.StepResult{}, fmt.Errorf("cmd:exec: command %q failed after %s: %w\nlast output:\n%s",
+		commandErr := fmt.Errorf("cmd:exec: command %q failed after %s: %w\nlast output:\n%s",
 			cmdStr, elapsed.Round(time.Millisecond), err, tail.String())
+		if outputsErr != nil {
+			return workflows.StepResult{}, errors.Join(commandErr, outputsErr)
+		}
+		return workflows.One(outputs), commandErr
+	}
+	if outputsErr != nil {
+		return workflows.StepResult{}, outputsErr
 	}
 
 	ctx.Logger.Debug().Dur("duration", elapsed).Msg("command finished")
-	return workflows.Success(), nil
+	return workflows.One(outputs), nil
+}
+
+var outputName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// readOutputsFile reads the name=value lines a command wrote to
+// $XTRALINK_OUTPUTS. A value is everything after the first "=", kept as the
+// string it is; a name written twice keeps its last value, so a command can
+// overwrite an output by appending. Empty lines are skipped, anything else
+// that is not name=value is an error - a command whose report is silently
+// half-read is worse than one that fails.
+func readOutputsFile(path string) (map[string]any, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	outputs := map[string]any{}
+	for i, line := range strings.Split(string(content), "\n") {
+		if line == "" {
+			continue
+		}
+		name, value, found := strings.Cut(line, "=")
+		switch {
+		case !found:
+			return nil, fmt.Errorf("line %d: expected name=value, got %q", i+1, line)
+		case workflows.IsReservedOutput(name):
+			return nil, fmt.Errorf("line %d: output names starting with \"_\" are reserved, got %q", i+1, name)
+		case !outputName.MatchString(name):
+			return nil, fmt.Errorf("line %d: %q is not a valid output name (letters, digits and \"_\", starting with a letter)", i+1, name)
+		}
+		outputs[name] = value
+	}
+	return outputs, nil
 }
 
 // tokenizeCmd splits cmd into argv the way a shell's word-splitting would,
