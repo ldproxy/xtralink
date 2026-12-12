@@ -1,7 +1,7 @@
 # Example: an upgrade that remembers what is applied
 
 A simulated upgrade: each job tries to apply one semver version, which randomly succeeds or fails, and
-skips it if it is older than the version already applied. `exclusive` makes the jobs run one at a
+skips it unless it is newer than the version already applied. `exclusive` makes the jobs run one at a
 time in push order, and `carryOutputs` hands each one what its predecessor ended with (s.
 `docs/specs/exclusive-jobs.md`).
 
@@ -33,8 +33,12 @@ workflows:
         pkg: upgrade
         path: result.json
         content: "{}"
+      - id: compare
+        action: semver:compare
+        version: ${parameters.version}
+        than: ${parameters.applied}
       - action: cmd:exec
-        cmd: sh ./upgrade.sh ${parameters.version} "${parameters.applied}" ${outputs.reset.path}
+        cmd: sh ./upgrade.sh ${parameters.version} "${parameters.applied}" ${outputs.compare.order} ${outputs.reset.path}
       - id: result
         action: pkg:read_json
         pkg: upgrade
@@ -56,6 +60,8 @@ jobs:
 
 - On the first run there is no predecessor, so `_previous.outputs.applied` is null and `applied`
   falls back to its default, `""`.
+- `semver:compare` gives `older`, `equal` or `newer`; an empty `than` counts as `newer`. Workflows
+  cannot branch, so the script acts on it.
 - The `reset` step does two things: it starts every run from an empty `result.json`, and its `path`
   output is the absolute path the script writes to, which templates cannot otherwise name.
 - A simulated failure is reported in `result`, not by failing the job: only a successful job writes
@@ -66,19 +72,11 @@ jobs:
 ```sh
 #!/bin/sh
 # Simulates applying version $1 over the currently applied $2 (empty on the
-# first run) and writes the outcome as JSON to $3.
-version=$1 applied=$2 result=$3
+# first run), given how $1 orders against $2, and writes the outcome as JSON
+# to $4.
+version=$1 applied=$2 order=$3 result=$4
 
-# Exit 0 if semver $1 is older than $2, comparing major, minor and patch.
-older() {
-  awk -v a="$1" -v b="$2" 'BEGIN {
-    split(a, x, "."); split(b, y, ".")
-    for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 < y[i] + 0)
-    exit 1
-  }'
-}
-
-if [ -n "$applied" ] && older "$version" "$applied"; then
+if [ "$order" != newer ]; then
   outcome=skipped
 elif [ $(( $(od -An -N1 -tu1 /dev/urandom) % 2 )) -eq 0 ]; then
   outcome=success applied=$version
@@ -94,22 +92,23 @@ printf '{"tried": "%s", "result": "%s", "applied": "%s"}\n' "$version" "$outcome
 ```sh
 mkdir -p remote
 xtralink job process upgrade &
-for v in 1.0.0 1.1.0 0.9.0 1.2.0 1.3.0 1.3.1; do
+for v in 1.0.0 1.0.0 0.9.0 1.1.0-rc.1 1.1.0 1.1.0 1.2.0; do
   xtralink job push upgrade --inputs "{\"version\":\"$v\"}"
 done
 xtralink job state get upgrade
 ```
 
-One run, all six pushed at once; each started only after the one before it finished:
+One run, all seven pushed at once; each started only after the one before it finished:
 
 | version | `_previous.applied` | result | applied |
 |---|---|---|---|
 | 1.0.0 | – | success | 1.0.0 |
-| 1.1.0 | 1.0.0 | failure | 1.0.0 |
+| 1.0.0 | 1.0.0 | skipped | 1.0.0 |
 | 0.9.0 | 1.0.0 | skipped | 1.0.0 |
-| 1.2.0 | 1.0.0 | failure | 1.0.0 |
-| 1.3.0 | 1.0.0 | success | 1.3.0 |
-| 1.3.1 | 1.3.0 | success | 1.3.1 |
+| 1.1.0-rc.1 | 1.0.0 | failure | 1.0.0 |
+| 1.1.0 | 1.0.0 | success | 1.1.0 |
+| 1.1.0 | 1.1.0 | skipped | 1.1.0 |
+| 1.2.0 | 1.1.0 | success | 1.2.0 |
 
 `xtralink job state reset upgrade` forgets the applied version, so the next run starts as the
 first did.
