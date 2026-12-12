@@ -3,6 +3,7 @@ package redisconn
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,8 @@ func describeConnectError(err error, withTLS bool) error {
 	switch {
 	case strings.Contains(message, "WRONGPASS"), strings.Contains(message, "NOAUTH"):
 		return fmt.Errorf("authentication failed: %w", err)
+	case errors.As(err, new(x509.HostnameError)):
+		return fmt.Errorf("TLS handshake failed: %w (set tls.serverName to a name the certificate is valid for; cluster nodes are reached by the addresses they announce)", err)
 	case strings.Contains(message, "x509:"), strings.Contains(message, "tls:"):
 		return fmt.Errorf("TLS handshake failed: %w", err)
 	case withTLS && (errors.Is(err, context.DeadlineExceeded) || strings.Contains(message, "i/o timeout")):

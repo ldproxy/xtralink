@@ -41,7 +41,7 @@ settings:
       ca: "..." # optional, PEM file; default: system roots
       cert: "..." # optional, client certificate (PEM), with key
       key: "..."
-      serverName: "..." # optional, when it differs from the node host
+      serverName: "..." # optional, when it differs from the node host; for a cluster behind a service, the service name
       insecureSkipVerify: false
   # shorthand without auth: redis: ["host:6379"]
   # Queue keys are named xtrasync:jobs:{<cluster>}:... - the braces keep a

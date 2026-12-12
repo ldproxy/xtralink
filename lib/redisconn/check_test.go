@@ -3,6 +3,8 @@ package redisconn
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -174,5 +176,12 @@ func TestCheck_RefusesAClusterNodeOutsideClusterMode(t *testing.T) {
 		if connect.Status != want || (want == check.Fail && !strings.Contains(connect.Detail, "clusterMode: true")) {
 			t.Errorf("clusterMode %v: connect = %+v", clusterMode, connect)
 		}
+	}
+}
+
+func TestDescribeConnectError_HintsAtServerNameOnAHostnameMismatch(t *testing.T) {
+	mismatch := fmt.Errorf("tls: failed to verify certificate: %w", x509.HostnameError{Certificate: &x509.Certificate{DNSNames: []string{"valkey-svc"}}, Host: "10.244.4.108"})
+	if got := describeConnectError(mismatch, true).Error(); !strings.Contains(got, "tls.serverName") {
+		t.Errorf("got %q", got)
 	}
 }
