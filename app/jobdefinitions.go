@@ -7,7 +7,7 @@ import (
 
 // JobDefinition is a Processor definition for one PartialJob kind, wrapping
 // a single Workflow run - a flat, reusable registry entry, not a
-// pre-declared multi-part pipeline. Configured under the .xtrasync.yml
+// pre-declared multi-part pipeline. Configured under the .xtralink.yml
 // "jobs:" key.
 //
 // A Job's actual pipeline shape (which PartialJobs it has, in what order

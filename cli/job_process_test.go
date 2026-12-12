@@ -122,7 +122,7 @@ jobs:
     outputs:
       foo: ${outputs.found.path}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}

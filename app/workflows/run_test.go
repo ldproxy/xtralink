@@ -145,7 +145,7 @@ workflows:
           package: ${packages.bar.url}
           file: ${outputs.input.path}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -257,7 +257,7 @@ workflows:
         inputs:
           file: ${outputs.input.path}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -316,7 +316,7 @@ workflows:
         pkg: ${parameters.pkg}
         path: "*.zip"
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -594,7 +594,7 @@ workflows:
       - action: pkg:push
         pkg: foo
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -688,7 +688,7 @@ workflows:
   - id: dispatch
     steps:` + steps + `
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -727,7 +727,7 @@ workflows:
       - action: cmd:exec
         cmd: touch ` + targetDir + `/${outputs.name.uuid}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -789,7 +789,7 @@ workflows:
         path: a.txt
         content: x
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -856,7 +856,7 @@ workflows:
       - action: pkg:pull
         pkg: foo` + handlers + `
 `
-			configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+			configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 			if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 				t.Fatalf("WriteFile config: %v", err)
 			}
@@ -911,7 +911,7 @@ workflows:
           path: failed/${error.step}.txt
           content: ${error.message}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -984,7 +984,7 @@ workflows:
       - action: pkg:push
         pkg: archive
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}

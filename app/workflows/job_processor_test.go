@@ -72,7 +72,7 @@ jobs:
     outputs:
       bar: ${parameters.foo}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -208,7 +208,7 @@ jobs:
     parameters:
       unrelated: "value"
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -309,7 +309,7 @@ jobs:
     outputs:
       seen: ${parameters.job}
 `
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
@@ -452,7 +452,7 @@ jobs:
   - kind: step-a
     workflow: echoes-the-job` + mappings
 
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 // Workflow is a named sequence of Steps, as configured under the
-// .xtrasync.yml "workflows:" key.
+// .xtralink.yml "workflows:" key.
 //
 // The json tags here and on the types below exist for `flow get`, which
 // prints a configured Workflow back out; they deliberately repeat the yaml
@@ -75,7 +75,7 @@ type Step struct {
 // MarshalJSON writes a Step with its action parameters inline, the way they
 // are written in the configuration file - the alternative, a nested
 // "Params" object, would print a shape no one could paste back into
-// .xtrasync.yml.
+// .xtralink.yml.
 func (s Step) MarshalJSON() ([]byte, error) {
 	out := make(map[string]any, len(s.Params)+3)
 	for key, value := range s.Params {

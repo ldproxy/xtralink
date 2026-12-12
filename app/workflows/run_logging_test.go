@@ -20,7 +20,7 @@ import (
 func runCapturingLogs(t *testing.T, config, workflowId string, level zerolog.Level) ([]map[string]any, error) {
 	t.Helper()
 
-	configPath := filepath.Join(t.TempDir(), ".xtrasync.yml")
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}

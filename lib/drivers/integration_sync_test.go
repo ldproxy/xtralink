@@ -80,18 +80,18 @@ func TestIntegrationSync_S3(t *testing.T) {
 // local file appearing/disappearing must be reflected in S3 (upload/delete).
 // It never touches pre-existing bucket content - every object it creates
 // lives under a freshly random-generated prefix
-// (xtrasync-it-syncback-<uuid>/...), which does not collide with anything
+// (xtralink-it-syncback-<uuid>/...), which does not collide with anything
 // that already exists, and is deleted again in t.Cleanup regardless of the
 // test's outcome (pass, fail, or panic).
 func TestIntegrationSyncBack_S3(t *testing.T) {
-	url := os.Getenv("XTRASYNC_IT_S3_URL")
-	user := os.Getenv("XTRASYNC_IT_S3_USER")
-	password := os.Getenv("XTRASYNC_IT_S3_PASSWORD")
+	url := os.Getenv("XTRALINK_IT_S3_URL")
+	user := os.Getenv("XTRALINK_IT_S3_USER")
+	password := os.Getenv("XTRALINK_IT_S3_PASSWORD")
 	if url == "" || user == "" || password == "" {
-		t.Skip("set XTRASYNC_IT_S3_URL/_USER/_PASSWORD to run the s3 sync-back integration test")
+		t.Skip("set XTRALINK_IT_S3_URL/_USER/_PASSWORD to run the s3 sync-back integration test")
 	}
 
-	testPrefix := path.Join(os.Getenv("XTRASYNC_IT_S3_PATH"), "xtrasync-it-syncback-"+uuid.NewString())
+	testPrefix := path.Join(os.Getenv("XTRALINK_IT_S3_PATH"), "xtralink-it-syncback-"+uuid.NewString())
 	driver := NewS3Driver(zerolog.Nop())
 	remote := Remote{Type: "S3", URL: url, Path: testPrefix, User: user, Password: password}
 
