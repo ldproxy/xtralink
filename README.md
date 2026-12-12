@@ -291,8 +291,8 @@ An ACL user needs, for `<cluster>` as in `settings.cluster`:
 ```
 ACL SETUSER xtralink on >... ~xtralink:{<cluster>}:* &xtralink:{<cluster>}:*
   -@all +@connection
-  +set +expire +del +json.set +json.get +json.del +json.arrappend
-  +json.numincrby +rpush +lpush +lrange +lpos +lrem +zadd +zrevrange
+  +set +get +expire +del +json.set +json.get +json.del +json.arrappend
+  +json.numincrby +rpush +lpush +lrange +lpos +llen +lrem +zadd +zrevrange
   +sadd +smembers +srem +watch +multi +exec +unwatch +spublish +ssubscribe
   +cluster|slots                          # cluster mode only
   +info +command|info +cluster|info       # validate only
