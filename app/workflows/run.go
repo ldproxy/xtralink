@@ -28,6 +28,7 @@ func NewRegistry(appCtx *app.AppContext) *workflows.Registry {
 	registry.Register(&actions.PullAction{AppCtx: appCtx})
 	registry.Register(&actions.PushAction{AppCtx: appCtx})
 	registry.Register(&actions.WriteFileAction{AppCtx: appCtx})
+	registry.Register(&actions.ReadJSONAction{AppCtx: appCtx})
 	registry.Register(&actions.CmdExecAction{})
 	registry.Register(&actions.UUIDGenAction{})
 	return registry
@@ -136,7 +137,7 @@ func validateSteps(appCtx *app.AppContext, steps []workflows.Step, registry *wor
 		}
 
 		switch step.Action {
-		case "pkg:find_any", "pkg:find_each", "pkg:pull":
+		case "pkg:find_any", "pkg:find_each", "pkg:pull", "pkg:read_json":
 			if err := validatePackageRef(appCtx, step.Params, "pkg"); err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
