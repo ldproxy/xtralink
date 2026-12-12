@@ -196,3 +196,20 @@ jobs:
 		t.Errorf("err = %v, want an unknown onConflict rejected", err)
 	}
 }
+
+func TestLoadSettings_RejectsJobMappingSyntaxErrors(t *testing.T) {
+	for section, mapping := range map[string]string{
+		"parameters": "parameters:\n      foo: ${parent.inputs.foo ?}",
+		"outputs":    "outputs:\n      result: ${outputs.a._ok ? 'x'}",
+	} {
+		path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: sync
+    workflow: nba-transform
+    `+mapping+`
+`)
+		if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), "jobs[0] (sync): "+section) {
+			t.Errorf("%s: err = %v, want a syntax error naming the mapping", section, err)
+		}
+	}
+}

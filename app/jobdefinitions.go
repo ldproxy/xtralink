@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ldproxy/xtralink/lib/workflows"
 	"github.com/ldproxy/xtralink/model"
 )
 
@@ -89,6 +90,12 @@ func validateJobDefinitions(settings *Settings) error {
 		}
 		if !settings.HasWorkflow(def.Workflow) {
 			return fmt.Errorf("jobs[%d] (%s): references unknown workflow %q", i, def.Kind, def.Workflow)
+		}
+		if err := workflows.CheckTemplates(map[string]any(def.Parameters)); err != nil {
+			return fmt.Errorf("jobs[%d] (%s): parameters: %w", i, def.Kind, err)
+		}
+		if err := workflows.CheckTemplates(map[string]any(def.Outputs)); err != nil {
+			return fmt.Errorf("jobs[%d] (%s): outputs: %w", i, def.Kind, err)
 		}
 		if len(def.CarryOutputs) > 0 && (def.Exclusive == nil || !*def.Exclusive) {
 			return fmt.Errorf("jobs[%d] (%s): carryOutputs requires exclusive", i, def.Kind)

@@ -516,3 +516,68 @@ func TestLoadSettings_UnknownRedisKeyIsError(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadSettings_ChecksStepTemplatesAndFields(t *testing.T) {
+	cases := []struct {
+		name, steps, want string
+	}{
+		{"unknown step id", `
+    steps:
+      - id: compare
+        action: semver:compare
+      - action: cmd:exec
+        if: ${outputs.compair.newer}`, `workflows[0] (wf): steps 1 (1): "outputs.compair.newer": "compair" is not the id of an earlier step`},
+		{"syntax", `
+    steps:
+      - id: a
+        action: cmd:exec
+        cmd: echo ${parameters.x ??}`, "workflows[0] (wf): steps 0 (a): cmd: ${parameters.x ??}: expected a value"},
+		{"if type", `
+    steps:
+      - action: cmd:exec
+        if: [true]`, "steps 0 (0): if: must be true, false or a single ${...} placeholder"},
+		{"handler sees no workflow step", `
+    steps:
+      - id: main
+        action: cmd:exec
+    handlers:
+      always:
+        - action: cmd:exec
+          if: ${outputs.main._ok}`, `handlers.always 0 (0): "outputs.main._ok": "main" is not the id of an earlier step`},
+		{"handler sees no other handler", `
+    steps:
+      - action: cmd:exec
+    handlers:
+      failure:
+        - id: notify
+          action: cmd:exec
+      always:
+        - action: cmd:exec
+          if: ${outputs.notify._ok}`, `handlers.always 0 (0): "outputs.notify._ok": "notify" is not the id of an earlier step`},
+	}
+	for _, c := range cases {
+		path := writeConfig(t, minimalPackage+"\nworkflows:\n  - id: wf"+c.steps+"\n")
+		if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestLoadSettings_AcceptsHandlerStepsNamingEarlierHandlerSteps(t *testing.T) {
+	path := writeConfig(t, minimalPackage+`
+workflows:
+  - id: wf
+    steps:
+      - action: cmd:exec
+    handlers:
+      always:
+        - id: notify
+          action: cmd:exec
+          continue_on_error: true
+        - action: cmd:exec
+          if: ${!outputs.notify._ok}
+`)
+	if _, err := LoadSettings(path); err != nil {
+		t.Errorf("LoadSettings: %v", err)
+	}
+}

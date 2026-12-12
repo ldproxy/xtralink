@@ -561,6 +561,9 @@ func validateStepIds(wf workflows.Workflow, wi int, label string, steps []workfl
 			return fmt.Errorf("workflows[%d].%s[%d].action is required", wi, label, si)
 		}
 	}
+	if err := workflows.ValidateSteps(label, steps); err != nil {
+		return fmt.Errorf("workflows[%d] (%s): %w", wi, wf.Id, err)
+	}
 	return nil
 }
 
