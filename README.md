@@ -45,8 +45,7 @@ settings:
       insecureSkipVerify: false
   # shorthand without auth: redis: ["host:6379"]
   # Keys and channels are named xtralink:{<cluster>}:... - the braces keep
-  # them in one Redis Cluster hash slot. Earlier versions used xtrasync:...,
-  # so drain the queue before upgrading.
+  # them in one Redis Cluster hash slot.
 
 credentials:
   - match: "..." # URL prefix the login is used for
@@ -281,7 +280,7 @@ xtralink validate --timeout 30s
 - `targetDir`: writable (the nearest existing parent, if not created yet).
 - `rpc.url`: answers as a jobs RPC endpoint.
 - Redis: connect (TLS, auth, every cluster shard), server version (Redis ≥
-  6.0.6 or compatible Valkey), JSON support, `maxmemory-policy` (a warning
+  7.0 or compatible Valkey), JSON support, `maxmemory-policy` (a warning
   unless `noeviction`), and access: every command xtralink uses is run on a
   temporary key below each of its key prefixes and on its channels, so ACL
   key and channel patterns are tested as they apply. The keys expire after
@@ -292,9 +291,9 @@ An ACL user needs, for `<cluster>` as in `settings.cluster`:
 ```
 ACL SETUSER xtralink on >... ~xtralink:{<cluster>}:* &xtralink:{<cluster>}:*
   -@all +@connection
-  +set +expire +del +keys +json.set +json.get +json.del +json.arrappend
+  +set +expire +del +json.set +json.get +json.del +json.arrappend
   +json.numincrby +rpush +lpush +lrange +lpos +lrem +zadd +zrevrange
-  +watch +multi +exec +unwatch +publish +subscribe
+  +sadd +smembers +srem +watch +multi +exec +unwatch +spublish +ssubscribe
   +cluster|slots                          # cluster mode only
   +info +command|info +cluster|info       # validate only
 ```

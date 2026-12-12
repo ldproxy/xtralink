@@ -67,7 +67,7 @@ func (b *RedisBackend) unwatchJob(jobID string) {
 }
 
 func (b *RedisBackend) subscribeJobChanges(ctx context.Context, signal <-chan struct{}) {
-	pubsub := b.client.Subscribe(ctx, b.channelJob)
+	pubsub := b.client.SSubscribe(ctx, b.channelJob)
 	if _, err := pubsub.Receive(ctx); err != nil {
 		// go-redis keeps retrying in the background; the resync covers
 		// whatever is published until it succeeds.

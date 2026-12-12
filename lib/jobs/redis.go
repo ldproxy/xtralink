@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -40,10 +39,11 @@ type RedisBackend struct {
 	keyJob        string
 	keyTaken      string
 	keyFailed     string
-	// keyFinalized must NOT share the keyJob prefix: GetJobs() lists every
-	// key matching keyJob+"*" and JSON.GETs it, so a plain SETNX string key
-	// under that same prefix breaks it ("wrong Redis type"). Own prefix.
-	keyFinalized string
+	keyFinalized  string
+	// Sets of every Job id and every partial job type with a registered
+	// priority, so that listing them needs no KEYS scan.
+	keyJobIDs string
+	keyTypes  string
 
 	// Pub/sub channels behind Listen, scoped by cluster like the keys.
 	channelWork   string
@@ -74,6 +74,8 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 		keyTaken:      prefix + "taken",
 		keyFailed:     prefix + "failed",
 		keyFinalized:  prefix + "finalized:",
+		keyJobIDs:     prefix + "jobids",
+		keyTypes:      prefix + "types",
 		channelWork:   prefix + "events:work",
 		channelCancel: prefix + "events:cancel",
 		channelJob:    prefix + "events:job",
@@ -151,10 +153,15 @@ func (b *RedisBackend) jsonDel(ctx context.Context, key string) error {
 }
 
 func (b *RedisBackend) registerPriority(ctx context.Context, partialJobType string, priority int) error {
-	return b.client.ZAdd(ctx, b.keyPriorities+partialJobType, redis.Z{
-		Score:  float64(priority),
-		Member: strconv.Itoa(priority),
-	}).Err()
+	_, err := b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.ZAdd(ctx, b.keyPriorities+partialJobType, redis.Z{
+			Score:  float64(priority),
+			Member: strconv.Itoa(priority),
+		})
+		pipe.SAdd(ctx, b.keyTypes, partialJobType)
+		return nil
+	})
+	return err
 }
 
 func (b *RedisBackend) priorities(ctx context.Context, partialJobType string) ([]int, error) {
@@ -225,7 +232,12 @@ func (b *RedisBackend) refreshJobPercent(ctx context.Context, jobID string) erro
 }
 
 func (b *RedisBackend) putJob(ctx context.Context, job *model.Job) error {
-	return b.jsonSet(ctx, b.keyJob+job.Id, "$", job)
+	_, err := b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.JSONSet(ctx, b.keyJob+job.Id, "$", job)
+		pipe.SAdd(ctx, b.keyJobIDs, job.Id)
+		return nil
+	})
+	return err
 }
 
 func (b *RedisBackend) getJob(ctx context.Context, id string) (*model.Job, error) {
@@ -957,18 +969,15 @@ func (b *RedisBackend) Cancel(jobID string) (bool, error) {
 // queue and which are currently taken. Permanently failed ones are in
 // neither list, so they correctly do not count.
 //
-// Enumerating every queue means a KEYS scan over the priority registrations
-// plus one LRANGE per (kind, priority) - the same shape GetJobs already
-// uses. Only dismissed Jobs ever reach this, so the cost stays off every
-// hot path.
+// Enumerating every queue means one LRANGE per (kind, priority). Only
+// dismissed Jobs ever reach this, so the cost stays off every hot path.
 func (b *RedisBackend) livePartials(ctx context.Context, jobID string) (queued []string, taken []string, err error) {
-	keys, err := b.keys(ctx, b.keyPriorities+"*")
+	partialJobTypes, err := b.client.SMembers(ctx, b.keyTypes).Result()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	for _, key := range keys {
-		partialJobType := strings.TrimPrefix(key, b.keyPriorities)
+	for _, partialJobType := range partialJobTypes {
 		priorities, err := b.priorities(ctx, partialJobType)
 		if err != nil {
 			return nil, nil, err
@@ -1088,23 +1097,25 @@ func (b *RedisBackend) DoneJob(jobID string) error {
 	ctx := context.Background()
 	b.unwatchJob(jobID)
 
-	if err := b.jsonDel(ctx, b.keyJob+jobID); err != nil {
-		return err
-	}
-	return b.client.Del(ctx, b.keyFinalized+jobID).Err()
+	_, err := b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.JSONDel(ctx, b.keyJob+jobID, "$")
+		pipe.SRem(ctx, b.keyJobIDs, jobID)
+		pipe.Del(ctx, b.keyFinalized+jobID)
+		return nil
+	})
+	return err
 }
 
 func (b *RedisBackend) GetJobs() ([]*model.Job, error) {
 	ctx := context.Background()
 
-	keys, err := b.keys(ctx, b.keyJob+"*")
+	ids, err := b.client.SMembers(ctx, b.keyJobIDs).Result()
 	if err != nil {
 		return nil, err
 	}
 
-	result := make([]*model.Job, 0, len(keys))
-	for _, k := range keys {
-		id := strings.TrimPrefix(k, b.keyJob)
+	result := make([]*model.Job, 0, len(ids))
+	for _, id := range ids {
 		job, err := b.getJob(ctx, id)
 		if err != nil {
 			return nil, err
@@ -1354,7 +1365,7 @@ func (b *RedisBackend) advanceSequence(ctx context.Context, jobID string) error 
 // on its own after a dropped connection, but whatever is published while it
 // is down is lost, which the Runner's poll fallback covers.
 func (b *RedisBackend) Listen(ctx context.Context, n Notifications) error {
-	pubsub := b.client.Subscribe(ctx, b.channelWork, b.channelCancel)
+	pubsub := b.client.SSubscribe(ctx, b.channelWork, b.channelCancel)
 	_, err := pubsub.Receive(ctx)
 	messages := pubsub.Channel()
 
@@ -1392,7 +1403,7 @@ func (b *RedisBackend) Listen(ctx context.Context, n Notifications) error {
 // announces is already stored, so a failure here must not fail the caller.
 // Listeners that miss it catch up on their next poll.
 func (b *RedisBackend) publish(ctx context.Context, channel, payload string) {
-	if err := b.client.Publish(ctx, channel, payload).Err(); err != nil {
+	if err := b.client.SPublish(ctx, channel, payload).Err(); err != nil {
 		b.Logger.Warn().Err(err).Str("channel", channel).Msg("publishing job event failed")
 	}
 }
@@ -1439,22 +1450,6 @@ func (b *RedisBackend) finish(ctx context.Context, jobID string, fields map[stri
 		return nil
 	})
 	return err
-}
-
-// keys runs KEYS on the node that holds the queue: a cluster client sends
-// a command without a key to any node, which knows only its own keys. All
-// of the queue's keys share one slot (s. RedisKeyPrefix), so pattern finds
-// that node.
-func (b *RedisBackend) keys(ctx context.Context, pattern string) ([]string, error) {
-	cluster, ok := b.client.(*redis.ClusterClient)
-	if !ok {
-		return b.client.Keys(ctx, pattern).Result()
-	}
-	node, err := cluster.MasterForKey(ctx, pattern)
-	if err != nil {
-		return nil, err
-	}
-	return node.Keys(ctx, pattern).Result()
 }
 
 // Close ends the progress-listener subscription and closes the client. The

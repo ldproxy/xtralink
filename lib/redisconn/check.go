@@ -21,8 +21,8 @@ import (
 const service = "redis"
 
 // minVersion is the oldest Redis that has every command xtralink uses:
-// LPOS came with 6.0.6.
-var minVersion = [3]int{6, 0, 6}
+// sharded pub/sub came with 7.0.
+var minVersion = [3]int{7, 0, 0}
 
 var jsonCommands = []string{"JSON.SET", "JSON.GET", "JSON.DEL", "JSON.ARRAPPEND", "JSON.NUMINCRBY"}
 
@@ -293,19 +293,27 @@ var keyProbes = []probe{
 			return err
 		}, key)
 	}},
-	{[]string{"KEYS"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
-		return c.Keys(ctx, key+"*").Err()
+	{[]string{"SADD", "SMEMBERS", "SREM"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
+		skey := key + ":s"
+		if err := c.SAdd(ctx, skey, "a").Err(); err != nil {
+			return err
+		}
+		defer c.Del(context.WithoutCancel(ctx), skey)
+		if err := c.SMembers(ctx, skey).Err(); err != nil {
+			return err
+		}
+		return c.SRem(ctx, skey, "a").Err()
 	}},
 }
 
 // channelProbes publish an empty payload, which every listener of
 // xtralink's channels ignores.
 var channelProbes = []probe{
-	{[]string{"PUBLISH"}, func(ctx context.Context, c redis.UniversalClient, channel string) error {
-		return c.Publish(ctx, channel, "").Err()
+	{[]string{"SPUBLISH"}, func(ctx context.Context, c redis.UniversalClient, channel string) error {
+		return c.SPublish(ctx, channel, "").Err()
 	}},
-	{[]string{"SUBSCRIBE"}, func(ctx context.Context, c redis.UniversalClient, channel string) error {
-		pubsub := c.Subscribe(ctx, channel)
+	{[]string{"SSUBSCRIBE"}, func(ctx context.Context, c redis.UniversalClient, channel string) error {
+		pubsub := c.SSubscribe(ctx, channel)
 		defer pubsub.Close()
 		_, err := pubsub.Receive(ctx)
 		return err
