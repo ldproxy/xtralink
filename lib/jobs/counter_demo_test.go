@@ -10,12 +10,9 @@ import (
 	"github.com/ldproxy/xtralink/model"
 )
 
-// The tests in this file exist to prove Runner/Backend/JobProcessor
-// generalize to a job shape with no setup/cleanup and no progressDetails at
-// all - the structural opposite of the tile-seeding shape in
-// tileseeding_demo_test.go. Previously a `-tags demo` CLI command
-// (app/jobs/counterdemo), now just a test since there's no need for it to
-// ship in the binary.
+// The tests in this file exist to prove Runner/Backend/JobProcessor generalize
+// to a job shape with no setup/cleanup and no progressDetails at all - the
+// structural opposite of the tile-seeding shape in tileseeding_demo_test.go.
 
 const counterDemoType = "demo-counter"
 

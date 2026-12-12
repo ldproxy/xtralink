@@ -688,7 +688,7 @@ func TestRunner_DoesNotProcessWhenJobCannotBeLoaded(t *testing.T) {
 	}
 }
 
-func TestJobProcessor_OrphanTimeoutDefaultsToJavasOneMinute(t *testing.T) {
+func TestJobProcessor_OrphanTimeoutDefaultsToOneMinute(t *testing.T) {
 	for _, tc := range []struct {
 		set, want time.Duration
 	}{

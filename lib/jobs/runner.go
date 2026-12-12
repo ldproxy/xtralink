@@ -29,10 +29,8 @@ type JobProcessor struct {
 	OrphanTimeout time.Duration
 }
 
-// DefaultOrphanTimeout is Java's hardcoded one minute from
-// checkOrphanedJobs, applied to every processor instead of one whitelisted
-// PartialJob type, since processors registered through the FFI cannot set
-// their own.
+// DefaultOrphanTimeout is applied to every processor that does not set its
+// own, since processors registered through the FFI cannot.
 const DefaultOrphanTimeout = time.Minute
 
 func (p *JobProcessor) orphanTimeout() time.Duration {
@@ -42,18 +40,15 @@ func (p *JobProcessor) orphanTimeout() time.Duration {
 	return p.OrphanTimeout
 }
 
-// Runner is a dispatch loop, analogous to JobRunner.java: for each
-// registered JobProcessor's PartialJob type (highest priority first) it
-// takes open PartialJobs, executes them concurrently up to Concurrency, and
-// applies the returned JobResult (Done/Error) to the Backend. Like Java's
-// onPush it rescans whenever the Backend reports new work or one of its own
-// PartialJobs finishes; PollInterval is only the fallback for missed
-// events.
+// Runner is a dispatch loop: for each registered JobProcessor's PartialJob
+// type (highest priority first) it takes open PartialJobs, executes them
+// concurrently up to Concurrency, and applies the returned JobResult
+// (Done/Error) to the Backend. It rescans whenever the Backend reports new
+// work or one of its own PartialJobs finishes; PollInterval is only the
+// fallback for missed events.
 //
-// Alongside dispatch it runs the housekeeping sweeps from Java's
-// checkOrphanedJobsAndCleanup: reclaiming orphaned PartialJobs and removing
-// long-finished Jobs. See docs/jobs/runner-vs-jobrunner.md for the full
-// list of deltas against the Java original.
+// Alongside dispatch it runs the housekeeping sweeps: reclaiming orphaned
+// PartialJobs and removing long-finished Jobs.
 type Runner struct {
 	Backend     Backend
 	Executor    string
@@ -62,33 +57,30 @@ type Runner struct {
 	// take and receives no event. Events normally wake it first, so this
 	// only bounds the delay after a missed one.
 	PollInterval time.Duration
-	// OnHoldRetryInterval is how long an OnHold PartialJob waits before
-	// being re-queued (PartialJob.Retry semantics reused for this, since
+	// OnHoldRetryInterval is how long an OnHold PartialJob waits before being
+	// re-queued (PartialJob.Retry semantics reused for this, since
 	// PushPartialJob(partialJob, true) is the same untake+requeue used
-	// elsewhere). This is a simplified stand-in for Java's event-driven
-	// "resource became available" callback, which needs a concrete
-	// resource to hook into that this generic Runner doesn't have.
-	// Zero or less (the default) disables the timer: the processor is
-	// expected to re-push the PartialJob itself, as Java's processors do.
+	// elsewhere). The generic Runner has no concrete resource to hook a
+	// "resource became available" callback into, hence the timer. Zero or less
+	// (the default) disables the timer: the processor is expected to re-push
+	// the PartialJob itself.
 	OnHoldRetryInterval time.Duration
-	// HousekeepingInterval is how often the orphan and cleanup sweeps run
-	// (Java schedules the same pair every minute). Zero or less disables
-	// both.
+	// HousekeepingInterval is how often the orphan and cleanup sweeps run Zero
+	// or less disables both.
 	HousekeepingInterval time.Duration
 	// HeartbeatInterval is how often the Runner refreshes UpdatedAt of the
 	// PartialJobs it is running, which tells the orphan sweeps of other
 	// Runners that their executor is alive. It has to stay well below every
 	// OrphanTimeout. Zero or less disables it.
 	HeartbeatInterval time.Duration
-	// JobRetention is how long a finished Job is kept before being removed
-	// (Java: one hour). Zero removes it at the first sweep after it
-	// finishes; a negative value keeps finished Jobs indefinitely.
+	// JobRetention is how long a finished Job is kept before being removed.
+	// Zero removes it at the first sweep after it finishes; a negative value
+	// keeps finished Jobs indefinitely.
 	JobRetention time.Duration
-	// ShutdownTimeout bounds how long Run waits for in-flight PartialJobs
-	// once its context is cancelled. Java waits 30 s before shutdownNow;
-	// the default stays below Docker's 10 s stop grace period instead, so
-	// the host still gets to finish its own shutdown before SIGKILL. Zero
-	// or less waits without a bound.
+	// ShutdownTimeout bounds how long Run waits for in-flight PartialJobs once
+	// its context is cancelled. The default stays below Docker's 10 s stop
+	// grace period, so the host still gets to finish its own shutdown before
+	// SIGKILL. Zero or less waits without a bound.
 	ShutdownTimeout time.Duration
 	// OnError receives errors from background job processing that would
 	// otherwise be silently dropped (Take/Done/Error/StartJob failures).
@@ -322,8 +314,8 @@ func (r *Runner) orderedTypes() []string {
 }
 
 // process runs a single PartialJob through its processor and applies the
-// result, including the Job.start() call for the first non-setup PartialJob
-// of a Job (mirrors handleJobSetStartup in JobRunner.java).
+// result, including the StartJob call for the first non-setup PartialJob of
+// a Job.
 func (r *Runner) process(ctx context.Context, partialJob *model.PartialJob, processor *JobProcessor) {
 	var job *model.Job
 	if partialJob.PartOf != "" {
@@ -367,8 +359,7 @@ func (r *Runner) process(ctx context.Context, partialJob *model.PartialJob, proc
 }
 
 // invoke calls the processor and turns a panic into a non-retrying failure,
-// mirroring executeJob in JobRunner.java, which catches Throwable and
-// returns JobResult.error. Without this a single misbehaving processor takes
+// returning JobResult.error. Without this a single misbehaving processor takes
 // the whole process down with it.
 func (r *Runner) invoke(partialJob *model.PartialJob, job *model.Job, processor *JobProcessor) (result model.JobResult) {
 	defer func() {
@@ -401,8 +392,7 @@ func (r *Runner) scheduleOnHoldRetry(ctx context.Context, partialJob *model.Part
 	}()
 }
 
-// housekeep runs the periodic sweeps until ctx is cancelled, mirroring
-// checkOrphanedJobsAndCleanup in JobRunner.java.
+// housekeep runs the periodic sweeps until ctx is cancelled.
 func (r *Runner) housekeep(ctx context.Context) {
 	ticker := time.NewTicker(r.HousekeepingInterval)
 	defer ticker.Stop()
@@ -465,12 +455,11 @@ func (r *Runner) reapOrphans() {
 	}
 }
 
-// cleanupFinishedJobs removes Jobs that have been settled and idle for
-// longer than their retention (mirrors cleanupOldJobSets in
-// JobRunner.java). The gate is IsSettled rather than Java's isDone(): a Job
-// force-failed by a failing setup step never reaches current == total, so
-// Java's gate would leak it forever, and a Job removed before its cleanup
-// ran would lose the cleanup's outcome and its follow-ups.
+// cleanupFinishedJobs removes Jobs that have been settled and idle for longer
+// than their retention. The gate is IsSettled rather than "current == total":
+// a Job force-failed by a failing setup step never reaches current == total
+// and would leak forever, and a Job removed before its cleanup ran would lose
+// the cleanup's outcome and its follow-ups.
 func (r *Runner) cleanupFinishedJobs() {
 	jobs, err := r.Backend.GetJobs()
 	if err != nil {

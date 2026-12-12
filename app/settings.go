@@ -31,10 +31,9 @@ type Settings struct {
 	JobDefinitions []JobDefinition      `yaml:"jobs,omitempty"`
 }
 
-// GeneralConfig is the `settings:` block: where the local mirrors live,
-// plus the job queue backend and the shared Redis/Valkey connection it (and
-// the per-workflow-id lock) uses - one block rather than several, mirroring
-// xtraplatform's JobsConfiguration/RedisConfiguration.
+// GeneralConfig is the `settings:` block: where the local mirrors live, plus
+// the job queue backend and the shared Redis/Valkey connection it (and the
+// per-workflow-id lock) uses - one block rather than several.
 type GeneralConfig struct {
 	// TargetDir is the directory every package's local mirror is created
 	// under (s. Package.LocalPath).

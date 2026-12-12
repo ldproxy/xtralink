@@ -11,16 +11,11 @@ import (
 	"github.com/ldproxy/xtralink/model"
 )
 
-// The tests in this file are a simulated stand-in for xtraplatform-tiles'
-// TileSeedingJobSet/TileSeedingJobCreator/VectorSeedingJobProcessor, proving
+// The tests in this file simulate tile seeding, proving
 // Runner/Backend/JobProcessor handle the full shape: a setup step that
 // dynamically fans out into several parallel PartialJobs, a declarative
-// progressDetails-fan-out via PartialJob.UpdateTargets, a cleanup step, and
-// a followUp Job. Nothing here renders real tiles - only the job
-// types/inputs/progressDetails shape and setup/worker/cleanup structure
-// mirror the Java original. Previously a `-tags demo` CLI command
-// (app/jobs/tileseedingdemo), now just a test since there's no need for it
-// to ship in the binary.
+// progressDetails-fan-out via PartialJob.UpdateTargets, a cleanup step, and a
+// followUp Job. Nothing here renders real tiles.
 
 const (
 	tileSeedingType        = "tile-seeding"
@@ -89,11 +84,10 @@ type tileSeedingReport struct {
 }
 
 // decodeDetails re-decodes an opaque details map (Job.Inputs,
-// PartialJob.Context) into a typed struct, mirroring how the Java
-// processors deserialize their details type. The backend round-trips jobs
-// through JSON, so the map's values are always generic JSON kinds - a
-// []string comes back as []any, an int as float64 - and asserting the
-// original Go types on them panics.
+// PartialJob.Context) into a typed struct. The backend round-trips jobs
+// through JSON, so the map's values are always generic JSON kinds - a []string
+// comes back as []any, an int as float64 - and asserting the original Go types
+// on them panics.
 func decodeDetails(details map[string]any, target any) error {
 	raw, err := json.Marshal(details)
 	if err != nil {
@@ -102,9 +96,8 @@ func decodeDetails(details map[string]any, target any) error {
 	return json.Unmarshal(raw, target)
 }
 
-// tileSeedingSetupProcessor mirrors TileSeedingJobCreator.java: it handles
-// both the setup and cleanup phase, distinguished by the isCleanup flag in
-// PartialJob.details.
+// tileSeedingSetupProcessor handles both the setup and cleanup phase,
+// distinguished by the isCleanup flag in PartialJob.details.
 func tileSeedingSetupProcessor(partialJob *model.PartialJob, job *model.Job, backend Backend) model.JobResult {
 	if job == nil {
 		return model.Error(fmt.Sprintf("partial job %s has no job (partOf=%q)", partialJob.Id, partialJob.PartOf))
@@ -220,11 +213,10 @@ func tileSeedingSetupCleanup(job *model.Job, backend Backend) model.JobResult {
 	return model.Success()
 }
 
-// tileSeedingVectorWorkerProcessor mirrors VectorSeedingJobProcessor.java,
-// but instead of real tile rendering it simulates "tile-by-tile" work. It
-// reports progress with a single UpdatePartialJob(partialJob.ID, 1) call
-// per tile - the fan-out to Job.progressDetails happens generically via
-// partialJob.UpdateTargets.
+// tileSeedingVectorWorkerProcessor simulates "tile-by-tile" work instead of
+// real tile rendering. It reports progress with a single
+// UpdatePartialJob(partialJob.ID, 1) call per tile - the fan-out to
+// Job.progressDetails happens generically via partialJob.UpdateTargets.
 func tileSeedingVectorWorkerProcessor(tileDuration time.Duration) ProcessFunc {
 	return func(partialJob *model.PartialJob, job *model.Job, backend Backend) model.JobResult {
 		var details tileSeedingWorkerDetails

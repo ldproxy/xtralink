@@ -703,9 +703,8 @@ func (b *MemoryBackend) finalizeIfDismissedLocked(job *model.Job) error {
 	return nil
 }
 
-// DoneJob mirrors doneSet in Java, which is a plain removal from the
-// JobSet map. The listener goes with it: there is nothing left to report
-// progress on.
+// DoneJob is a plain removal of the Job. The listener goes with it: there is
+// nothing left to report progress on.
 func (b *MemoryBackend) DoneJob(jobID string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

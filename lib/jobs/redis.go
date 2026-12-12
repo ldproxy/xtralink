@@ -14,25 +14,19 @@ import (
 	"github.com/ldproxy/xtralink/model"
 )
 
-// maxRetries mirrors AbstractJobQueueBackend's retry cap. The current
-// xtraplatform-redis Java backend has an unfinished stub for error()
-// (always returns false, no retry) - this reimplements the intended
-// retry-then-fail behavior from the abstract base class.
+// maxRetries caps how often a failed PartialJob is re-queued before it is
+// failed for good.
 const maxRetries = 3
 
 // RedisBackend implements Backend directly against Redis (RedisJSON module
-// required), with no AbstractJobQueueBackend-style base class: MemoryBackend
-// is the only other implementation, and the two share nothing beyond the
-// Backend interface itself, so the extra layer of Java's template-method
-// abstraction is not reproduced.
+// required). MemoryBackend is the only other implementation, and the two share
+// nothing beyond the Backend interface itself.
 type RedisBackend struct {
 	client redis.UniversalClient
 
-	// Redis key schema, analogous to JobQueueBackendRedis.java but
-	// namespaced under xtralink (not xtraplatform) to avoid colliding with a
-	// real xtraplatform instance sharing the same Redis. Each key is scoped
-	// by cluster (s. redisconn.Namespace), so only instances sharing the
-	// same configuration - and thus the same cluster - share a queue.
+	// Redis key schema, namespaced under xtralink. Each key is scoped by
+	// cluster (s. redisconn.Namespace), so only instances sharing the same
+	// configuration - and thus the same cluster - share a queue.
 	keyPriorities string
 	keyQueue      string
 	keyPartial    string
@@ -525,11 +519,11 @@ func (b *RedisBackend) Done(partialJobID string) error {
 	return b.jsonDel(ctx, b.keyPartial+partialJobID)
 }
 
-// onPartialJobDone mirrors JobSet.done(job) + AbstractJobQueueBackend.
-// onJobFinished in Java: a finishing setup PartialJob syncs its embedded
-// snapshot and queues the Job's Partials, which waited for it; a finishing
-// cleanup PartialJob syncs its snapshot and pushes followUps; any other
-// PartialJob finishing hands off to finalizeIfDone.
+// onPartialJobDone runs the setup/cleanup/followUps decision: a finishing
+// setup PartialJob syncs its embedded snapshot and queues the Job's Partials,
+// which waited for it; a finishing cleanup PartialJob syncs its snapshot and
+// pushes followUps; any other PartialJob finishing hands off to
+// finalizeIfDone.
 //
 // partialJob.Errors is deliberately NOT merged into the Job here: Error(...,
 // retry=true) appends a message on every retry attempt, so a PartialJob that
@@ -594,11 +588,9 @@ func (b *RedisBackend) syncEmbeddedPartialJob(ctx context.Context, jobID, field 
 }
 
 // onPartialJobPermanentlyFailed handles a PartialJob that Error() gave up
-// retrying on. Java has no equivalent (AbstractJobQueueBackend.error()
-// never calls onJobFinished), so without this a permanently failed
-// PartialJob's Job would hang forever (current can never reach total) - its
-// unfinished share (total-current) is subtracted from the Job's total
-// instead.
+// retrying on. Without this a permanently failed PartialJob's Job would hang
+// forever (current can never reach total) - its unfinished share
+// (total-current) is subtracted from the Job's total instead.
 //
 // A failed Setup PartialJob never created any PartialJobs, so isDone() can
 // never trigger either - forceFail() ends the Job as failed directly. A
@@ -684,10 +676,10 @@ func (b *RedisBackend) onPartialJobPermanentlyFailed(ctx context.Context, partia
 	return b.finalizeIfDone(ctx, job)
 }
 
-// mergeErrors appends to Job.errors via the atomic JSON.ARRAPPEND command,
-// so concurrent permanent failures on different PartialJobs of the same Job
-// can never lose an error message to a stale read - a GET-then-SET
-// read-modify-write (the previous implementation) could.
+// mergeErrors appends to Job.errors via the atomic JSON.ARRAPPEND command, so
+// concurrent permanent failures on different PartialJobs of the same Job can
+// never lose an error message to a stale read, as a GET-then-SET
+// read-modify-write could.
 func (b *RedisBackend) mergeErrors(ctx context.Context, jobID string, errors []string) error {
 	if len(errors) == 0 {
 		return nil
@@ -830,7 +822,7 @@ func (b *RedisBackend) pushFollowUps(job *model.Job) error {
 	return nil
 }
 
-// StartJob sets Job.startedAt to now (mirrors JobSet.start() in Java).
+// StartJob sets Job.startedAt to now.
 func (b *RedisBackend) StartJob(jobID string) error {
 	ctx := context.Background()
 	defer b.publishJobChanged(ctx, jobID)
@@ -883,9 +875,6 @@ func (b *RedisBackend) SetOutputs(jobID string, outputs map[string]any) error {
 	return b.jsonSet(context.Background(), b.keyJob+jobID, "$.outputs", outputs)
 }
 
-// Error mirrors the retry/fail semantics from AbstractJobQueueBackend.error();
-// the current xtraplatform-redis Java backend has this as an unfinished stub
-// (always returns false, no retry), which this reimplements properly.
 func (b *RedisBackend) Error(partialJobID, message string, retry bool) error {
 	ctx := context.Background()
 
@@ -1090,9 +1079,9 @@ func (b *RedisBackend) finalizeIfDismissed(ctx context.Context, job *model.Job) 
 	return nil
 }
 
-// DoneJob mirrors doneSet in Java. The finalize-claim key goes with the
-// Job document: it would otherwise sit there until its own 24h TTL expires
-// (s. finalizeIfDone), long after the Job it guards is gone.
+// DoneJob removes the Job. The finalize-claim key goes with the Job document:
+// it would otherwise sit there until its own 24h TTL expires (s.
+// finalizeIfDone), long after the Job it guards is gone.
 func (b *RedisBackend) DoneJob(jobID string) error {
 	ctx := context.Background()
 	b.unwatchJob(jobID)

@@ -363,15 +363,15 @@ func TestConcurrentMixedOutcomesKeepTotalConsistent(t *testing.T) {
 	}
 }
 
-// TestConcurrentPermanentFailuresKeepAllErrors permanently fails many
-// sub-Jobs of the same JobSet at the same time. onJobPermanentlyFailed calls
-// mergeErrors for each one, which used to be a GET-then-SET read-modify-write
+// TestConcurrentPermanentFailuresKeepAllErrors permanently fails many sub-Jobs
+// of the same JobSet at the same time. onJobPermanentlyFailed calls
+// mergeErrors for each one, which must not be a GET-then-SET read-modify-write
 // on JobSet.errors - under real concurrency, two goroutines could both read
-// the same stale error list before either wrote back, so one goroutine's
-// error message would silently overwrite the other's instead of both being
-// appended (a lost-update race distinct from the numeric total/current
-// races the other tests here cover). mergeErrors now appends via the atomic
-// JSON.ARRAPPEND command instead, which this test guards against regressing.
+// the same stale error list before either wrote back, so one goroutine's error
+// message would silently overwrite the other's instead of both being appended
+// (a lost-update race distinct from the numeric total/current races the other
+// tests here cover). mergeErrors now appends via the atomic JSON.ARRAPPEND
+// command instead, which this test guards against regressing.
 func TestConcurrentPermanentFailuresKeepAllErrors(t *testing.T) {
 	b := requireRedis(t)
 	jobType := uniqueType("concurrent-failures")

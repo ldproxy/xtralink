@@ -14,10 +14,9 @@ type NoopJobListener struct{}
 
 func (NoopJobListener) OnProgress(job model.Job) {}
 
-// Backend is the storage/orchestration contract for the job queue, analogous
-// to JobQueueBackend + JobQueueMin in xtraplatform-jobs. Unlike the Java
-// interface's polymorphic push(BaseJob), Go exposes explicit PushJob /
-// PushPartialJob methods.
+// Backend is the storage/orchestration contract for the job queue. Jobs and
+// PartialJobs are pushed through the explicit PushJob / PushPartialJob
+// methods.
 type Backend interface {
 	IsEnabled() bool
 
@@ -44,19 +43,19 @@ type Backend interface {
 	// given type, marking it started for executor.
 	Take(partialJobType, executor string) (*model.PartialJob, error)
 	// Done marks a taken PartialJob as finished successfully. If the
-	// PartialJob belongs to a Job, this also runs the setup/cleanup/
-	// followUps decision (mirrors JobSet.done(job) in Java): a finishing
-	// setup PartialJob queues the Job's Partials, a finishing regular
-	// PartialJob may push the cleanup PartialJob once the Job is done, and
-	// a finishing cleanup PartialJob pushes the Job's followUps.
+	// PartialJob belongs to a Job, this also runs the setup/cleanup/followUps
+	// decision: a finishing setup PartialJob queues the Job's Partials, a
+	// finishing regular PartialJob may push the cleanup PartialJob once the
+	// Job is done, and a finishing cleanup PartialJob pushes the Job's
+	// followUps.
 	Done(partialJobID string) error
 	// Error marks a taken PartialJob as failed; if retry is true it is
 	// re-queued instead.
 	Error(partialJobID, message string, retry bool) error
-	// DoneJob removes a Job wholesale (mirrors doneSet in Java), used to
-	// retire Jobs that finished long enough ago to be of no further
-	// interest. Its PartialJobs are already gone by then - Done deletes
-	// each one as it finishes. Unknown ids are not an error.
+	// DoneJob removes a Job wholesale, used to retire Jobs that finished long
+	// enough ago to be of no further interest. Its PartialJobs are already
+	// gone by then - Done deletes each one as it finishes. Unknown ids are not
+	// an error.
 	DoneJob(jobID string) error
 	// Cancel dismisses a Job: its queued PartialJobs are dropped, its
 	// running ones are left to finish, and the Job winds down to DISMISSED
@@ -80,10 +79,10 @@ type Backend interface {
 	// live executor from a dead one. Ids that are gone are skipped.
 	Heartbeat(partialJobIDs []string) error
 
-	// StartJob sets Job.startedAt to now, if not already started (mirrors
-	// JobSet.start() in Java). Called by the Runner for the first
-	// non-setup PartialJob of a Job that gets taken. A finished Job is left
-	// alone, so its cleanup never starts a Job that failed before starting.
+	// StartJob sets Job.startedAt to now, if not already started. Called by
+	// the Runner for the first non-setup PartialJob of a Job that gets taken.
+	// A finished Job is left alone, so its cleanup never starts a Job that
+	// failed before starting.
 	StartJob(jobID string) error
 	// SetProgressDetails overwrites Job.progressDetails wholesale. This is
 	// the one-time, type-specific initial build done by a setup step;
