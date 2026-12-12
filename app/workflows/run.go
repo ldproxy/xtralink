@@ -31,6 +31,7 @@ func NewRegistry(appCtx *app.AppContext) *workflows.Registry {
 	registry.Register(&actions.ReadJSONAction{AppCtx: appCtx})
 	registry.Register(&actions.CmdExecAction{})
 	registry.Register(&actions.UUIDGenAction{})
+	registry.Register(&actions.SemverCompareAction{})
 	return registry
 }
 
