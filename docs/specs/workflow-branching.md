@@ -23,8 +23,8 @@ workflows:
       - id: result
         action: outputs:set
         tried: ${parameters.version}
-        result: ${outputs.upgrade._skipped ? 'skipped' : outputs.upgrade._ok ? 'success' : 'failure'}
-        applied: ${outputs.upgrade._ok ? parameters.version : parameters.applied}
+        result: "${outputs.upgrade._skipped ? 'skipped' : outputs.upgrade._ok ? 'success' : 'failure'}"
+        applied: "${outputs.upgrade._ok ? parameters.version : parameters.applied}"
 
 jobs:
   - kind: upgrade
