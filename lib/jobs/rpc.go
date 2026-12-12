@@ -143,6 +143,9 @@ var rpcMethods = map[string]rpcMethod{
 		}
 		return b.GetKind(kind)
 	},
+	"GetKinds": func(b Backend, p []json.RawMessage) (any, error) {
+		return b.GetKinds()
+	},
 	"GetJobs": func(b Backend, p []json.RawMessage) (any, error) {
 		return b.GetJobs()
 	},

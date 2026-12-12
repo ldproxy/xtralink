@@ -885,6 +885,17 @@ func (b *MemoryBackend) GetKind(kind string) (*KindDefaults, error) {
 	return b.getKindLocked(kind)
 }
 
+func (b *MemoryBackend) GetKinds() (map[string]*KindDefaults, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	kinds := make(map[string]*KindDefaults, len(b.kinds))
+	for kind, defaults := range b.kinds {
+		kinds[kind] = cloneKindDefaults(defaults)
+	}
+	return kinds, nil
+}
+
 func (b *MemoryBackend) getKindLocked(kind string) (*KindDefaults, error) {
 	return cloneKindDefaults(b.kinds[kind]), nil
 }

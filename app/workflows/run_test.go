@@ -47,6 +47,7 @@ func (f *fakeBackend) ResetRunState(kind string) error                      { re
 func (f *fakeBackend) ReleaseStaleSlots(time.Duration) error                { return nil }
 func (f *fakeBackend) RegisterKind(string, jobs.KindDefaults) error         { return nil }
 func (f *fakeBackend) GetKind(string) (*jobs.KindDefaults, error)           { return nil, nil }
+func (f *fakeBackend) GetKinds() (map[string]*jobs.KindDefaults, error)     { return nil, nil }
 func (f *fakeBackend) Cancel(jobID string) (bool, error)                    { return false, nil }
 func (f *fakeBackend) GetJobs() ([]*model.Job, error)                       { return nil, nil }
 func (f *fakeBackend) GetJob(id string) (*model.Job, error)                 { return nil, nil }

@@ -93,6 +93,8 @@ type Backend interface {
 	RegisterKind(kind string, defaults KindDefaults) error
 	// GetKind returns what is registered for kind, or nil if nothing is.
 	GetKind(kind string) (*KindDefaults, error)
+	// GetKinds returns every registered kind with its defaults.
+	GetKinds() (map[string]*KindDefaults, error)
 
 	// ReleaseStaleSlots frees exclusive slots that a crash left held: by
 	// a promoter's placeholder older than interval, by a Job that is gone,

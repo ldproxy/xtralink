@@ -132,6 +132,27 @@ func TestRegisterKind_GetReturnsWhatWasRegistered(t *testing.T) {
 	})
 }
 
+func TestGetKinds_ListsEveryRegisteredKind(t *testing.T) {
+	forBothBackends(t, func(t *testing.T, b Backend) {
+		first, second := uniqueType("sync"), uniqueType("upgrade")
+		for _, kind := range []string{first, second} {
+			if err := b.RegisterKind(kind, exclusiveDefaults(kind)); err != nil {
+				t.Fatalf("RegisterKind(%s): %v", kind, err)
+			}
+		}
+
+		kinds, err := b.GetKinds()
+		if err != nil {
+			t.Fatalf("GetKinds: %v", err)
+		}
+		for _, kind := range []string{first, second} {
+			if got := kinds[kind]; got == nil || got.Partials[0] != kind {
+				t.Errorf("GetKinds()[%s] = %+v, want its registered entry", kind, got)
+			}
+		}
+	})
+}
+
 func TestRegisterKind_OverwritesAndWarnsWhenTheEntryDiffers(t *testing.T) {
 	forBothBackends(t, func(t *testing.T, b Backend) {
 		logged := loggingTo(t, b)
@@ -258,6 +279,9 @@ func TestRPC_KindsAreServedWithoutAllowPush(t *testing.T) {
 	got, err := remote.GetKind(kind)
 	if err != nil || got == nil || got.Partials[0] != kind {
 		t.Errorf("remote GetKind = %+v, %v", got, err)
+	}
+	if kinds, err := remote.GetKinds(); err != nil || kinds[kind] == nil {
+		t.Errorf("remote GetKinds = %+v, %v, want %s listed", kinds, err, kind)
 	}
 	if got, err := remote.GetKind(uniqueType("none")); err != nil || got != nil {
 		t.Errorf("remote GetKind of an unregistered kind = %+v, %v, want nil", got, err)

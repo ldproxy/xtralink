@@ -64,6 +64,13 @@ func (f *fakeBackend) RegisterKind(kind string, defaults jobs.KindDefaults) erro
 	f.kinds[kind] = defaults
 	return nil
 }
+func (f *fakeBackend) GetKinds() (map[string]*jobs.KindDefaults, error) {
+	kinds := map[string]*jobs.KindDefaults{}
+	for kind, defaults := range f.kinds {
+		kinds[kind] = &defaults
+	}
+	return kinds, nil
+}
 func (f *fakeBackend) GetKind(kind string) (*jobs.KindDefaults, error) {
 	if defaults, ok := f.kinds[kind]; ok {
 		return &defaults, nil

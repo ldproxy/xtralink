@@ -86,6 +86,11 @@ func (b *RemoteBackend) GetKind(kind string) (*KindDefaults, error) {
 	return defaults, b.call("GetKind", &defaults, kind)
 }
 
+func (b *RemoteBackend) GetKinds() (map[string]*KindDefaults, error) {
+	var kinds map[string]*KindDefaults
+	return kinds, b.call("GetKinds", &kinds)
+}
+
 func (b *RemoteBackend) ReleaseStaleSlots(interval time.Duration) error {
 	return b.call("ReleaseStaleSlots", nil, interval)
 }

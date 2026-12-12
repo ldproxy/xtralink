@@ -48,7 +48,8 @@ type RedisBackend struct {
 	keyRunState       string
 	keyExclusiveKinds string
 	// Per kind: what its processors registered (s. RegisterKind).
-	keyKinds string
+	keyKinds     string
+	keyKindNames string
 
 	// Pub/sub channels behind Listen, scoped by cluster like the keys.
 	channelWork   string
@@ -86,6 +87,7 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 		keyRunState:       prefix + "state:",
 		keyExclusiveKinds: prefix + "exclusive",
 		keyKinds:          prefix + "kinds:",
+		keyKindNames:      prefix + "kinds",
 		channelWork:       prefix + "events:work",
 		channelCancel:     prefix + "events:cancel",
 		channelJob:        prefix + "events:job",
@@ -608,7 +610,30 @@ func (b *RedisBackend) RegisterKind(kind string, defaults KindDefaults) error {
 	if err != nil {
 		return err
 	}
-	return b.client.Set(ctx, b.keyKinds+kind, encoded, 0).Err()
+	_, err = b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Set(ctx, b.keyKinds+kind, encoded, 0)
+		pipe.SAdd(ctx, b.keyKindNames, kind)
+		return nil
+	})
+	return err
+}
+
+func (b *RedisBackend) GetKinds() (map[string]*KindDefaults, error) {
+	names, err := b.client.SMembers(context.Background(), b.keyKindNames).Result()
+	if err != nil {
+		return nil, err
+	}
+	kinds := make(map[string]*KindDefaults, len(names))
+	for _, kind := range names {
+		defaults, err := b.GetKind(kind)
+		if err != nil {
+			return nil, err
+		}
+		if defaults != nil {
+			kinds[kind] = defaults
+		}
+	}
+	return kinds, nil
 }
 
 func (b *RedisBackend) GetKind(kind string) (*KindDefaults, error) {
