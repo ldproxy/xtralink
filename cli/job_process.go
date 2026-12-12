@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ldproxy/xtralink/app"
+	appjobs "github.com/ldproxy/xtralink/app/jobs"
 	appworkflows "github.com/ldproxy/xtralink/app/workflows"
 	libjobs "github.com/ldproxy/xtralink/lib/jobs"
 )
@@ -84,7 +85,8 @@ func serveJobQueue(appCtx *app.AppContext, rpc app.RPCConfig) (stop func(), err 
 		return nil, fmt.Errorf("serving job queue on %s: %w", rpc.Listen, err)
 	}
 
-	handler := &libjobs.RPCHandler{Backend: appCtx.Jobs, AllowPush: rpc.AllowPush}
+	backend := appjobs.WithDefinitions(appCtx.Jobs, appCtx.Settings, appCtx.Logger)
+	handler := &libjobs.RPCHandler{Backend: backend, AllowPush: rpc.AllowPush}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
