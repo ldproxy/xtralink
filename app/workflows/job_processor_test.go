@@ -588,3 +588,99 @@ func TestParentVars_ErrorsStringSurvivesMultilineErrors(t *testing.T) {
 		t.Errorf("parts = %#v, want each error back whole", parts)
 	}
 }
+
+// The spec's sync example end to end: a JobDefinition that is exclusive and
+// carries its cursor, whose parameters read the previous run's cursor. The
+// first run has no predecessor and falls back to the param's default; the
+// second sees the first run's cursor.
+func TestWorkflowJobProcessor_ParametersSeeThePreviousRunsCarriedOutputs(t *testing.T) {
+	config := `
+settings:
+  targetDir: ` + t.TempDir() + `
+packages:
+  - id: foo
+    type: FS
+    url: ` + t.TempDir() + `
+
+workflows:
+  - id: sync
+    parameters:
+      - name: job
+        type: string
+        required: true
+      - name: since
+        type: string
+        default: beginning
+    steps:
+      - action: pkg:pull
+        pkg: foo
+
+jobs:
+  - kind: sync-dhk
+    workflow: sync
+    exclusive: true
+    onConflict: skipNew
+    carryOutputs: [cursor]
+    parameters:
+      job: ${parent.id}
+      since: ${parent.inputs._previous.outputs.cursor}
+    outputs:
+      cursor: ${parameters.job}
+      since: ${parameters.since}
+`
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+	settings, err := app.LoadSettings(configPath)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	backend := jobs.NewMemoryBackend()
+	appCtx := &app.AppContext{Logger: zerolog.Nop(), Settings: settings, Drivers: drivers.NewFactory(), Jobs: backend, Locks: lock.NoopLocker{}}
+
+	processor, err := WorkflowJobProcessor(appCtx, "sync-dhk")
+	if err != nil {
+		t.Fatalf("WorkflowJobProcessor: %v", err)
+	}
+	r := jobs.NewRunner(backend, "test")
+	r.PollInterval = 5 * time.Millisecond
+	r.Register(processor)
+	ctx, cancel := context.WithCancel(context.Background())
+	runnerDone := make(chan error, 1)
+	go func() { runnerDone <- r.Run(ctx) }()
+	defer func() { cancel(); <-runnerDone }()
+
+	runToEnd := func() *model.Job {
+		t.Helper()
+		pushed, err := appjobs.Push(appCtx, appjobs.PushRequest{JobConfiguration: model.JobConfiguration{Kind: "sync-dhk"}})
+		if err != nil {
+			t.Fatalf("Push: %v", err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if job, _ := backend.GetJob(pushed.Id); job != nil && jobs.IsSettled(job) {
+				if job.Status != model.StatusSUCCESSFUL {
+					t.Fatalf("Status = %s, want SUCCESSFUL (errors=%v)", job.Status, job.Errors)
+				}
+				return job
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for the job to settle")
+		return nil
+	}
+
+	first := runToEnd()
+	if first.Exclusive == nil || !*first.Exclusive {
+		t.Error("the job definition's exclusive was not applied to the pushed job")
+	}
+	if since := outputValues(first.Outputs)["since"]; since != "beginning" {
+		t.Errorf("first run since = %v, want the param default", since)
+	}
+
+	second := runToEnd()
+	if since := outputValues(second.Outputs)["since"]; since != first.Id {
+		t.Errorf("second run since = %v, want the first run's cursor %s", since, first.Id)
+	}
+}

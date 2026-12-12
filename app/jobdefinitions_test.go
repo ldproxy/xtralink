@@ -1,8 +1,11 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ldproxy/xtralink/model"
 )
 
 const minimalPackageAndWorkflows = `
@@ -141,5 +144,55 @@ jobs:
 		if got := settings.JobDefinitions[i].OrphanTimeout; got != want {
 			t.Errorf("[%d].OrphanTimeout = %v, want %v", i, got, want)
 		}
+	}
+}
+
+func TestLoadSettings_ParsesExclusiveFields(t *testing.T) {
+	path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: sync
+    workflow: nba-transform
+    exclusive: true
+    onConflict: skipWaiting
+    carryOutputs: [cursor, etag]
+`)
+
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	def := settings.JobDefinitions[0]
+	if def.Exclusive == nil || !*def.Exclusive || def.OnConflict == nil || *def.OnConflict != model.OnConflictskipWaiting {
+		t.Errorf("exclusive = %v, onConflict = %v", def.Exclusive, def.OnConflict)
+	}
+	if len(def.CarryOutputs) != 2 || def.CarryOutputs[0] != "cursor" || def.CarryOutputs[1] != "etag" {
+		t.Errorf("carryOutputs = %v", def.CarryOutputs)
+	}
+}
+
+func TestLoadSettings_RejectsCarryOutputsWithoutExclusive(t *testing.T) {
+	path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: sync
+    workflow: nba-transform
+    carryOutputs: [cursor]
+`)
+
+	if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), "requires exclusive") {
+		t.Errorf("err = %v, want carryOutputs without exclusive rejected", err)
+	}
+}
+
+func TestLoadSettings_RejectsUnknownOnConflict(t *testing.T) {
+	path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: sync
+    workflow: nba-transform
+    exclusive: true
+    onConflict: skipAll
+`)
+
+	if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), "onConflict") {
+		t.Errorf("err = %v, want an unknown onConflict rejected", err)
 	}
 }

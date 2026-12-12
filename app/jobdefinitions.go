@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"time"
+
+	"github.com/ldproxy/xtralink/model"
 )
 
 // JobDefinition is a Processor definition for one PartialJob kind, wrapping
@@ -45,6 +47,12 @@ type JobDefinition struct {
 	// reclaimed. Unset means lib/jobs.DefaultOrphanTimeout, a negative
 	// duration ("-1s") never reclaims.
 	OrphanTimeout time.Duration `yaml:"orphanTimeout,omitempty"`
+	// Exclusive, OnConflict and CarryOutputs are applied to a Job of this
+	// kind whose push leaves them unset (s. model.JobConfiguration), so
+	// every Job of the kind agrees on them.
+	Exclusive    *bool             `yaml:"exclusive,omitempty"`
+	OnConflict   *model.OnConflict `yaml:"onConflict,omitempty"`
+	CarryOutputs []string          `yaml:"carryOutputs,omitempty"`
 }
 
 // GetJobDefinition finds the JobDefinition for kind - the PartialJob.Kind a
@@ -81,6 +89,16 @@ func validateJobDefinitions(settings *Settings) error {
 		}
 		if !settings.HasWorkflow(def.Workflow) {
 			return fmt.Errorf("jobs[%d] (%s): references unknown workflow %q", i, def.Kind, def.Workflow)
+		}
+		if len(def.CarryOutputs) > 0 && (def.Exclusive == nil || !*def.Exclusive) {
+			return fmt.Errorf("jobs[%d] (%s): carryOutputs requires exclusive", i, def.Kind)
+		}
+		if def.OnConflict != nil {
+			switch *def.OnConflict {
+			case model.OnConflictqueue, model.OnConflictskipNew, model.OnConflictskipWaiting:
+			default:
+				return fmt.Errorf("jobs[%d] (%s): unknown onConflict %q", i, def.Kind, *def.OnConflict)
+			}
 		}
 	}
 

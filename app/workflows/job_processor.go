@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/ldproxy/xtralink/app"
@@ -113,6 +114,9 @@ func resolveExplicitParams(appCtx *app.AppContext, def *app.JobDefinition, wf *w
 		return nil, err
 	}
 	provided, _ := resolved.(map[string]any)
+	// A mapping that resolves to null, such as a carried output no run has
+	// produced yet, leaves the param to its default.
+	maps.DeleteFunc(provided, func(_ string, value any) bool { return value == nil })
 	return applyParamDefaults(wf, provided)
 }
 
@@ -149,7 +153,8 @@ func applyParamDefaults(wf *workflows.Workflow, provided map[string]any) (map[st
 //     for itself and what it needs to name the Job it runs as.
 //   - parent.inputs are the Job's Inputs. An explicit mapping stops them
 //     being auto-filled by name (s. resolveParams), and this is how it
-//     picks out the ones it does want.
+//     picks out the ones it does want. A Job that carries outputs finds
+//     its predecessor's under parent.inputs._previous (s. inputValues).
 //   - parent.outputs is the Job's Outputs, i.e. whatever an earlier
 //     PartialJob of it already wrote. Distinct from a workflow's own
 //     ${outputs.<step>}, which are the current run's step outputs.
@@ -174,7 +179,7 @@ func applyParamDefaults(wf *workflows.Workflow, provided map[string]any) (map[st
 func parentVars(job *model.Job) map[string]any {
 	return map[string]any{
 		"id":           job.Id,
-		"inputs":       job.Inputs,
+		"inputs":       inputValues(job),
 		"outputs":      outputValues(job.Outputs),
 		"status":       string(job.GetStatus()),
 		"errors":       job.Errors,
@@ -214,6 +219,36 @@ func writeOutputs(backend jobs.Backend, job *model.Job, leafVars map[string]any,
 		}
 	}
 	return nil
+}
+
+// inputValues is the Job's Inputs as templates see them. A Job that
+// carries outputs always finds the whole of inputs._previous there, with a
+// null for whatever no earlier run carried: the first run of a kind has no
+// predecessor (s. lib/jobs.Backend.GetRunState), and a mapping written for
+// the ones after it must not fail it. The carried outputs are the
+// predecessor's Job.Outputs as stored, unwrapped like parent.outputs.
+func inputValues(job *model.Job) map[string]any {
+	if job.CarryOutputs == nil || len(*job.CarryOutputs) == 0 {
+		return job.Inputs
+	}
+
+	stored, _ := job.Inputs["_previous"].(map[string]any)
+	storedOutputs, _ := stored["outputs"].(map[string]any)
+	outputs := outputValues(storedOutputs)
+	for _, key := range *job.CarryOutputs {
+		if _, ok := outputs[key]; !ok {
+			outputs[key] = nil
+		}
+	}
+
+	inputs := make(map[string]any, len(job.Inputs)+1)
+	maps.Copy(inputs, job.Inputs)
+	inputs["_previous"] = map[string]any{
+		"jobId":      stored["jobId"],
+		"finishedAt": stored["finishedAt"],
+		"outputs":    outputs,
+	}
+	return inputs
 }
 
 // outputValues strips OutputValue down to its .Value for ${parent...}

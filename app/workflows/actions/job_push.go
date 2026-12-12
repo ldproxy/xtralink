@@ -16,7 +16,7 @@ import (
 // Each parameter maps onto one field of model.JobConfiguration, so the
 // step reads the same way the pushed Job looks: kind, label, description,
 // priority, inputs, context, ttlSeconds, setup, cleanup, partials,
-// sequential, followUps.
+// sequential, followUps, exclusive, onConflict, carryOutputs.
 //
 // `partials:` names the JobDefinitions the Job's PartialJobs run, which is
 // what binds each of them to a workflow; job:push never declares new ones
@@ -117,20 +117,35 @@ func jobConfiguration(params map[string]any) (*model.JobConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
+	exclusive, err := optionalBoolParam(params, "exclusive")
+	if err != nil {
+		return nil, err
+	}
+	onConflict, err := optionalOnConflictParam(params, "onConflict")
+	if err != nil {
+		return nil, err
+	}
+	carryOutputs, err := optionalStringsParam(params, "carryOutputs")
+	if err != nil {
+		return nil, err
+	}
 
 	return &model.JobConfiguration{
-		Kind:        kind,
-		Label:       label,
-		Description: description,
-		Priority:    intParam(params, "priority", 1000),
-		Inputs:      inputs,
-		Context:     context,
-		TtlSeconds:  ttlSeconds,
-		Setup:       setup,
-		Cleanup:     cleanup,
-		Partials:    partials,
-		Sequential:  sequential,
-		FollowUps:   followUps,
+		Kind:         kind,
+		Label:        label,
+		Description:  description,
+		Priority:     intParam(params, "priority", 1000),
+		Inputs:       inputs,
+		Context:      context,
+		TtlSeconds:   ttlSeconds,
+		Setup:        setup,
+		Cleanup:      cleanup,
+		Partials:     partials,
+		Sequential:   sequential,
+		FollowUps:    followUps,
+		Exclusive:    exclusive,
+		OnConflict:   onConflict,
+		CarryOutputs: carryOutputs,
 	}, nil
 }
 
@@ -216,6 +231,49 @@ func boolParam(params map[string]any, key string) (bool, error) {
 		return false, fmt.Errorf("%s: must be true or false, got %T", key, raw)
 	}
 	return value, nil
+}
+
+// optionalBoolParam is boolParam for a field the model keeps as a pointer:
+// left unset, the JobDefinition of the kind decides (s. app/jobs.Push).
+func optionalBoolParam(params map[string]any, key string) (*bool, error) {
+	if raw, ok := params[key]; !ok || raw == nil {
+		return nil, nil
+	}
+	value, err := boolParam(params, key)
+	return &value, err
+}
+
+func optionalOnConflictParam(params map[string]any, key string) (*model.OnConflict, error) {
+	raw, ok := params[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("%s: must be a string, got %T", key, raw)
+	}
+	onConflict := model.OnConflict(value)
+	return &onConflict, nil
+}
+
+func optionalStringsParam(params map[string]any, key string) (*[]string, error) {
+	raw, ok := params[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	entries, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: must be a list, got %T", key, raw)
+	}
+	values := make([]string, len(entries))
+	for i, entry := range entries {
+		value, ok := entry.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s[%d]: must be a string, got %T", key, i, entry)
+		}
+		values[i] = value
+	}
+	return &values, nil
 }
 
 // mapParam reads a parameter that goes onto the Job as an opaque

@@ -15,6 +15,7 @@ type Job struct {
 	Get     JobGetCmd     `cmd:"" help:"Print full details of a job as JSON"`
 	List    JobListCmd    `cmd:"" help:"List all jobs"`
 	Process JobProcessCmd `cmd:"" help:"Run the job runner for one PartialJob kind (or \"*\" for all) until stopped"`
+	State   JobStateCmd   `cmd:"" help:"Show or reset what an exclusive kind carries from one job to the next"`
 }
 
 type JobPushCmd struct {
@@ -94,6 +95,43 @@ func (c *JobListCmd) Run(appCtx *app.AppContext) error {
 
 	for _, v := range views {
 		fmt.Printf("%s\t%s\t%s\t%d%%\n", v.ID, v.Type, v.Status, v.Percent)
+	}
+	return nil
+}
+
+type JobStateCmd struct {
+	Get   JobStateGetCmd   `cmd:"" help:"Print the run state of an exclusive kind as JSON (null if there is none)"`
+	Reset JobStateResetCmd `cmd:"" help:"Forget the run state of an exclusive kind"`
+}
+
+type JobStateGetCmd struct {
+	Kind string `arg:"" help:"Job kind"`
+}
+
+func (c *JobStateGetCmd) Run(appCtx *app.AppContext) error {
+	state, err := jobs.GetState(appCtx, c.Kind)
+	if err != nil {
+		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("state get failed")
+		return err
+	}
+
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("could not encode run state as json: %w", err)
+	}
+
+	fmt.Println(string(raw))
+	return nil
+}
+
+type JobStateResetCmd struct {
+	Kind string `arg:"" help:"Job kind"`
+}
+
+func (c *JobStateResetCmd) Run(appCtx *app.AppContext) error {
+	if err := jobs.ResetState(appCtx, c.Kind); err != nil {
+		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("state reset failed")
+		return err
 	}
 	return nil
 }

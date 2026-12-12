@@ -233,3 +233,44 @@ func TestPush_UnknownTypeStaysBareJob(t *testing.T) {
 		t.Fatalf("expected no PartialJob queued for a bare job type, got %+v, %v", taken, err)
 	}
 }
+
+// Every Job of a kind should agree on the exclusive fields, so the
+// JobDefinition fills what a push leaves unset, follow-ups included, and a
+// push that does set one keeps it.
+func TestPush_JobDefinitionFillsUnsetExclusiveFields(t *testing.T) {
+	exclusive, skipNew := true, model.OnConflictskipNew
+	backend := &fakeBackend{}
+	appCtx := &app.AppContext{
+		Jobs: backend,
+		Settings: &app.Settings{
+			JobDefinitions: []app.JobDefinition{
+				{Kind: "sync", Workflow: "sync", Exclusive: &exclusive, OnConflict: &skipNew, CarryOutputs: []string{"cursor"}},
+			},
+		},
+	}
+
+	queue := model.OnConflictqueue
+	job, err := Push(appCtx, PushRequest{JobConfiguration: model.JobConfiguration{
+		Kind:       "sync",
+		OnConflict: &queue,
+		FollowUps:  []model.JobConfiguration{{Kind: "sync"}},
+	}})
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+
+	for name, got := range map[string]model.Job{"job": *job, "follow-up": job.FollowUps[0]} {
+		if got.Exclusive == nil || !*got.Exclusive {
+			t.Errorf("%s: exclusive = %v, want the definition's true", name, got.Exclusive)
+		}
+		if got.CarryOutputs == nil || len(*got.CarryOutputs) != 1 || (*got.CarryOutputs)[0] != "cursor" {
+			t.Errorf("%s: carryOutputs = %v, want the definition's [cursor]", name, got.CarryOutputs)
+		}
+	}
+	if *job.OnConflict != model.OnConflictqueue {
+		t.Errorf("onConflict = %s, want the pushed queue to win", *job.OnConflict)
+	}
+	if *job.FollowUps[0].OnConflict != model.OnConflictskipNew {
+		t.Errorf("follow-up onConflict = %s, want the definition's skipNew", *job.FollowUps[0].OnConflict)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/jobs"
 	"github.com/ldproxy/xtralink/lib/workflows"
+	"github.com/ldproxy/xtralink/model"
 )
 
 func TestJobPushAction_PushesJobWithInputs(t *testing.T) {
@@ -226,14 +227,17 @@ func TestJobPushAction_CarriesEveryJobField(t *testing.T) {
 
 	action := &JobPushAction{AppCtx: appCtx}
 	if _, err := action.Run(&workflows.StepContext{Params: map[string]any{
-		"kind":       "nba-apply",
-		"label":      "a readable label",
-		"priority":   500,
-		"inputs":     map[string]any{"file": "a.zip"},
-		"context":    map[string]any{"trace": "abc"},
-		"ttlSeconds": 900,
-		"setup":      true,
-		"cleanup":    true,
+		"kind":         "nba-apply",
+		"label":        "a readable label",
+		"priority":     500,
+		"inputs":       map[string]any{"file": "a.zip"},
+		"context":      map[string]any{"trace": "abc"},
+		"ttlSeconds":   900,
+		"setup":        true,
+		"cleanup":      true,
+		"exclusive":    true,
+		"onConflict":   "skipWaiting",
+		"carryOutputs": []any{"cursor"},
 		"followUps": []any{
 			map[string]any{"kind": "notify", "label": "tell ops", "inputs": map[string]any{"to": "ops"}},
 		},
@@ -266,6 +270,12 @@ func TestJobPushAction_CarriesEveryJobField(t *testing.T) {
 	}
 	if job.Cleanup == nil || job.Cleanup.Kind != "nba-apply:cleanup" {
 		t.Errorf("Cleanup = %+v, want kind nba-apply:cleanup", job.Cleanup)
+	}
+	if job.Exclusive == nil || !*job.Exclusive || job.OnConflict == nil || *job.OnConflict != model.OnConflictskipWaiting {
+		t.Errorf("Exclusive/OnConflict = %v/%v, want true/skipWaiting", job.Exclusive, job.OnConflict)
+	}
+	if job.CarryOutputs == nil || len(*job.CarryOutputs) != 1 || (*job.CarryOutputs)[0] != "cursor" {
+		t.Errorf("CarryOutputs = %v, want [cursor]", job.CarryOutputs)
 	}
 	if len(job.FollowUps) != 1 || job.FollowUps[0].Kind != "notify" {
 		t.Fatalf("FollowUps = %+v", job.FollowUps)

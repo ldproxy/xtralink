@@ -3,6 +3,7 @@ package jobs
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/jobs"
@@ -35,8 +36,9 @@ func Push(appCtx *app.AppContext, req PushRequest) (*model.Job, error) {
 	}
 
 	cfg := req.JobConfiguration
-	if len(cfg.Partials) == 0 && appCtx.Settings != nil {
-		if def, _ := appCtx.Settings.GetJobDefinition(cfg.Kind); def != nil {
+	if appCtx.Settings != nil {
+		cfg = withDefinitionDefaults(appCtx.Settings, cfg)
+		if def, _ := appCtx.Settings.GetJobDefinition(cfg.Kind); def != nil && len(cfg.Partials) == 0 {
 			cfg.Partials = []string{def.Kind}
 		}
 	}
@@ -47,6 +49,32 @@ func Push(appCtx *app.AppContext, req PushRequest) (*model.Job, error) {
 	}
 
 	return &job, nil
+}
+
+// withDefinitionDefaults fills the exclusive fields cfg and its follow-ups
+// leave unset from the JobDefinition of their kind. cfg is a copy, but its
+// follow-ups slice is the caller's, so it is rebuilt rather than written
+// into.
+func withDefinitionDefaults(settings *app.Settings, cfg model.JobConfiguration) model.JobConfiguration {
+	if def, _ := settings.GetJobDefinition(cfg.Kind); def != nil {
+		if cfg.Exclusive == nil {
+			cfg.Exclusive = def.Exclusive
+		}
+		if cfg.OnConflict == nil {
+			cfg.OnConflict = def.OnConflict
+		}
+		if cfg.CarryOutputs == nil && def.CarryOutputs != nil {
+			carryOutputs := slices.Clone(def.CarryOutputs)
+			cfg.CarryOutputs = &carryOutputs
+		}
+	}
+
+	followUps := make([]model.JobConfiguration, len(cfg.FollowUps))
+	for i, followUp := range cfg.FollowUps {
+		followUps[i] = withDefinitionDefaults(settings, followUp)
+	}
+	cfg.FollowUps = followUps
+	return cfg
 }
 
 // ParseInputs decodes a raw inputs JSON object, as typed on the command
