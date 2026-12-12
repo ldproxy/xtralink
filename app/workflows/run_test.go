@@ -1015,3 +1015,73 @@ workflows:
 	assertContent(t, filepath.Join(archiveRemote, "new", "a.zip"), "a")
 	assertContent(t, filepath.Join(archiveRemote, "old", "x.zip"), "x")
 }
+
+func TestValidate_OutputsSetRejectsReservedNames(t *testing.T) {
+	appCtx := &app.AppContext{Settings: &app.Settings{}}
+	wf := workflows.Workflow{Id: "wf", Steps: []workflows.Step{{
+		Id: "result", Action: "outputs:set", Params: map[string]any{"result": "x", "_ok": true},
+	}}}
+
+	err := Validate(appCtx, wf, NewRegistry(appCtx))
+	if err == nil || !strings.Contains(err.Error(), `step 0 (result): "_ok": output names starting with "_" are reserved`) {
+		t.Errorf("err = %v, want a reserved-name error", err)
+	}
+}
+
+// The branching example of docs/specs/workflow-branching.md, with the
+// upgrade replaced by a command that always fails. A value holding a
+// ternary is quoted: unquoted, YAML reads its " : " as a nested mapping.
+func TestRun_BranchingDecidesInTheConfig(t *testing.T) {
+	targetDir := t.TempDir()
+	config := `
+settings:
+  targetDir: ` + targetDir + `
+packages:
+  - id: foo
+    type: FS
+    url: ` + t.TempDir() + `
+
+workflows:
+  - id: upgrade
+    parameters:
+      - { name: version, required: true }
+      - { name: applied, default: "" }
+    steps:
+      - id: compare
+        action: semver:compare
+        version: ${parameters.version}
+        than: ${parameters.applied}
+      - id: upgrade
+        if: ${outputs.compare.newer}
+        continue_on_error: true
+        action: cmd:exec
+        cmd: "false"
+      - id: result
+        action: outputs:set
+        result: "${outputs.upgrade._skipped ? 'skipped' : outputs.upgrade._ok ? 'success' : 'failure'}"
+        applied: "${outputs.upgrade._ok ? parameters.version : parameters.applied}"
+      - action: cmd:exec
+        cmd: touch ` + targetDir + `/${outputs.result.result}-${outputs.result.applied}
+`
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+	settings, err := app.LoadSettings(configPath)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	appCtx := &app.AppContext{Logger: zerolog.Nop(), Settings: settings, Drivers: drivers.NewFactory(), Jobs: &fakeBackend{}, Locks: lock.NoopLocker{}}
+
+	for _, run := range []struct{ version, applied, file string }{
+		{"1.1.0", "1.0.0", "failure-1.0.0"},
+		{"1.0.0", "1.0.0", "skipped-1.0.0"},
+	} {
+		if err := Run(appCtx, "upgrade", map[string]string{"version": run.version, "applied": run.applied}); err != nil {
+			t.Fatalf("Run %s over %s: %v", run.version, run.applied, err)
+		}
+		if _, err := os.Stat(filepath.Join(targetDir, run.file)); err != nil {
+			t.Errorf("%s over %s: want %s: %v", run.version, run.applied, run.file, err)
+		}
+	}
+}

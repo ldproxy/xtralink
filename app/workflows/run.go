@@ -7,6 +7,8 @@ package workflows
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,7 @@ func NewRegistry(appCtx *app.AppContext) *workflows.Registry {
 	registry.Register(&actions.CmdExecAction{})
 	registry.Register(&actions.UUIDGenAction{})
 	registry.Register(&actions.SemverCompareAction{})
+	registry.Register(&actions.OutputsSetAction{})
 	return registry
 }
 
@@ -164,6 +167,10 @@ func validateSteps(appCtx *app.AppContext, steps []workflows.Step, registry *wor
 			if err := validateJobPush(step.Params); err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
+		case "outputs:set":
+			if err := validateOutputsSet(step.Params); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
 		}
 	}
 	return nil
@@ -244,6 +251,18 @@ func validateJobPushPartials(params map[string]any) error {
 		}
 		if kind, _ := entry["kind"].(string); kind == "" {
 			return fmt.Errorf("partials[%d]: \"kind\" is required", i)
+		}
+	}
+	return nil
+}
+
+// validateOutputsSet refuses a reserved name here rather than when the step
+// returns it, which the engine would refuse too - only later, at the end
+// of whatever ran before.
+func validateOutputsSet(params map[string]any) error {
+	for _, name := range slices.Sorted(maps.Keys(params)) {
+		if workflows.IsReservedOutput(name) {
+			return fmt.Errorf("%q: output names starting with \"_\" are reserved", name)
 		}
 	}
 	return nil
