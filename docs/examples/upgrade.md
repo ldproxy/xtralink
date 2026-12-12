@@ -73,6 +73,12 @@ echo "applying $1"
 
 With `queue: rpc` instead of Redis, the process serving the queue (`rpc.listen`) needs `rpc.allowPush: true`, otherwise `job push` from a client (`rpc.url`) is refused.
 
+The pusher needs no job definitions, for Redis and rpc alike: `job process` registers each kind it
+processes in the queue (its partial, `exclusive`, `onConflict`, `carryOutputs`), and every push of
+that kind gets them, so a config with only `settings:` can push `upgrade`. That holds once the
+processor has started; a job pushed before that stays bare and is logged as having nothing to run.
+`xtralink job kind get upgrade` shows what is registered.
+
 ```sh
 chmod +x apply-upgrade
 xtralink job process upgrade &
