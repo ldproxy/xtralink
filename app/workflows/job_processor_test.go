@@ -684,3 +684,31 @@ jobs:
 		t.Errorf("second run since = %v, want the first run's cursor %s", since, first.Id)
 	}
 }
+
+// Both mappings of a job definition are resolved by the workflow engine, so
+// they take the same expressions a step does.
+func TestWorkflowJobProcessor_MappingsTakeExpressions(t *testing.T) {
+	appCtx, backend := parentVarsAppCtx(t, `
+    parameters:
+      job: ${parent.id}
+      wanted: ${parent.inputs.wanted ?? 'fallback'}
+    outputs:
+      result: "${outputs.only._skipped ? 'skipped' : outputs.only._ok ? 'pulled' : 'failed'}"
+      wanted: ${parameters.wanted}
+`)
+
+	job := jobs.NewJob("job-1", "pipeline", 1000, "", map[string]any{})
+	runOnePartialJob(t, appCtx, backend, job)
+
+	stored, err := backend.GetJob(job.Id)
+	if err != nil || stored == nil {
+		t.Fatalf("GetJob: %v, %+v", err, stored)
+	}
+	outs := outputValues(stored.Outputs)
+	if outs["result"] != "pulled" {
+		t.Errorf("Outputs[result] = %+v, want pulled", outs["result"])
+	}
+	if outs["wanted"] != "fallback" {
+		t.Errorf("Outputs[wanted] = %+v, want fallback", outs["wanted"])
+	}
+}
