@@ -134,7 +134,7 @@ func TestExclusive_NonExclusiveJobOfTheKindIgnoresTheSlot(t *testing.T) {
 	})
 }
 
-func TestExclusive_ConcurrentPushesNeverRunTwoAtOnce(t *testing.T) {
+func TestExclusive_ConcurrentPushesAndSweepsNeverRunTwoAtOnce(t *testing.T) {
 	forBothBackends(t, func(t *testing.T, b Backend) {
 		kind, worker := uniqueType("exclusive"), uniqueType("worker")
 		const pushers, perPusher = 4, 6
@@ -173,6 +173,24 @@ func TestExclusive_ConcurrentPushesNeverRunTwoAtOnce(t *testing.T) {
 			go func() { defer stopped.Done(); _ = r.Run(ctx) }()
 		}
 		defer func() { cancel(); stopped.Wait() }()
+
+		// The sweep runs alongside with no grace at all, so it frees the
+		// slot of every settled holder and every promoter's placeholder it
+		// sees, racing each release and promotion in flight.
+		sweeping, stopSweeping := context.WithCancel(context.Background())
+		var swept sync.WaitGroup
+		swept.Add(1)
+		go func() {
+			defer swept.Done()
+			for sweeping.Err() == nil {
+				if err := b.ReleaseStaleSlots(0); err != nil {
+					t.Errorf("ReleaseStaleSlots: %v", err)
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		defer func() { stopSweeping(); swept.Wait() }()
 
 		exclusive := true
 		var ids sync.Map
@@ -418,6 +436,31 @@ func TestReleaseStaleSlots_FreesASlotHeldByAMissingJob(t *testing.T) {
 			t.Error("waiting job not promoted after its slot was freed")
 		}
 	})
+}
+
+// The sweep reads a stale holder, then a release and promotion install
+// the next one before the sweep deletes: the delete has to see that the
+// slot changed hands and leave it alone.
+func TestRedisBackend_SlotChangesOnlyWhileTheExpectedHolderHoldsIt(t *testing.T) {
+	b := requireRedis(t)
+	ctx := context.Background()
+	kind := uniqueType("exclusive")
+	if err := b.client.Set(ctx, b.keySlot+kind, "next-holder", 0).Err(); err != nil {
+		t.Fatalf("SET: %v", err)
+	}
+
+	for _, next := range []string{"", "someone-else"} {
+		if changed, err := b.swapSlot(ctx, kind, "stale-holder", next); changed || err != nil {
+			t.Errorf("swapSlot(stale-holder -> %q) = %v, %v, want refused", next, changed, err)
+		}
+	}
+	if holder, _ := b.client.Get(ctx, b.keySlot+kind).Result(); holder != "next-holder" {
+		t.Errorf("slot holder = %q, want next-holder untouched", holder)
+	}
+
+	if changed, err := b.swapSlot(ctx, kind, "next-holder", ""); !changed || err != nil {
+		t.Errorf("swapSlot by the holder itself = %v, %v, want the slot freed", changed, err)
+	}
 }
 
 // A promoter that died holding the placeholder leaves the slot taken with
