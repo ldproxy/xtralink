@@ -17,9 +17,10 @@ import (
 // Go arguments.
 //
 // Only what a Runner needs to execute PartialJobs is exposed (s.
-// rpcMethods). Producer and admin calls - PushJob, Cancel, ResetRunState -
-// stay with the process that owns the queue, so anyone who can reach the
-// endpoint can work the queue, but not fill or dismiss it. The endpoint has
+// rpcMethods), registering the kinds it processes included. Producer and
+// admin calls - PushJob, Cancel, ResetRunState - stay with the process that
+// owns the queue, so anyone who can reach the endpoint can work the queue,
+// but not fill or dismiss it. The endpoint has
 // no authentication, and a pushed Job runs a workflow with inputs the caller
 // chose, so PushJob is only served when the owner opts in (s.
 // RPCHandler.AllowPush).
@@ -126,6 +127,21 @@ var rpcMethods = map[string]rpcMethod{
 			return nil, err
 		}
 		return b.GetRunState(kind)
+	},
+	"RegisterKind": func(b Backend, p []json.RawMessage) (any, error) {
+		var kind string
+		var defaults KindDefaults
+		if err := decodeParams(p, &kind, &defaults); err != nil {
+			return nil, err
+		}
+		return nil, b.RegisterKind(kind, defaults)
+	},
+	"GetKind": func(b Backend, p []json.RawMessage) (any, error) {
+		var kind string
+		if err := decodeParams(p, &kind); err != nil {
+			return nil, err
+		}
+		return b.GetKind(kind)
 	},
 	"GetJobs": func(b Backend, p []json.RawMessage) (any, error) {
 		return b.GetJobs()

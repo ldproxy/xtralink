@@ -77,6 +77,15 @@ func (b *RemoteBackend) ResetRunState(kind string) error {
 	return b.call("ResetRunState", nil, kind)
 }
 
+func (b *RemoteBackend) RegisterKind(kind string, defaults KindDefaults) error {
+	return b.call("RegisterKind", nil, kind, defaults)
+}
+
+func (b *RemoteBackend) GetKind(kind string) (*KindDefaults, error) {
+	var defaults *KindDefaults
+	return defaults, b.call("GetKind", &defaults, kind)
+}
+
 func (b *RemoteBackend) ReleaseStaleSlots(interval time.Duration) error {
 	return b.call("ReleaseStaleSlots", nil, interval)
 }

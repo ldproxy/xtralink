@@ -57,6 +57,8 @@ type MemoryBackend struct {
 	waiting   map[string][]string
 	runStates map[string]*model.RunState
 
+	kinds map[string]*KindDefaults
+
 	// Logger receives debug/trace output about setup, cleanup, sequence
 	// and followUps decisions. Defaults to a no-op logger.
 	Logger zerolog.Logger
@@ -72,6 +74,7 @@ func NewMemoryBackend() *MemoryBackend {
 		slots:     map[string]string{},
 		waiting:   map[string][]string{},
 		runStates: map[string]*model.RunState{},
+		kinds:     map[string]*KindDefaults{},
 		Logger:    zerolog.Nop(),
 	}
 }
@@ -115,17 +118,27 @@ func cloneRunState(s *model.RunState) *model.RunState {
 	return &out
 }
 
+func cloneKindDefaults(d *KindDefaults) *KindDefaults {
+	if d == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(d)
+	var out KindDefaults
+	_ = json.Unmarshal(raw, &out)
+	return &out
+}
+
 func (b *MemoryBackend) PushJob(job *model.Job) error {
 	return b.PushJobListen(job, NoopJobListener{})
 }
 
 func (b *MemoryBackend) PushJobListen(job *model.Job, onProgress JobListener) error {
-	if err := ValidateJob(job); err != nil {
-		return err
-	}
-
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
+	if err := prepareJob(b.Logger, job, b.getKindLocked, false); err != nil {
+		return err
+	}
 	return b.pushJobLocked(job, onProgress)
 }
 
@@ -590,6 +603,9 @@ func (b *MemoryBackend) pushFollowUpsLocked(job *model.Job) error {
 	logFollowUpsPushed(b.Logger, job)
 
 	for _, followUp := range job.FollowUps {
+		if err := prepareJob(b.Logger, &followUp, b.getKindLocked, true); err != nil {
+			return err
+		}
 		if err := b.pushJobLocked(&followUp, NoopJobListener{}); err != nil {
 			return err
 		}
@@ -850,6 +866,27 @@ func (b *MemoryBackend) ResetRunState(kind string) error {
 
 	delete(b.runStates, kind)
 	return nil
+}
+
+func (b *MemoryBackend) RegisterKind(kind string, defaults KindDefaults) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	registered := cloneKindDefaults(&defaults)
+	warnIfKindRedefined(b.Logger, kind, b.kinds[kind], registered)
+	b.kinds[kind] = registered
+	return nil
+}
+
+func (b *MemoryBackend) GetKind(kind string) (*KindDefaults, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.getKindLocked(kind)
+}
+
+func (b *MemoryBackend) getKindLocked(kind string) (*KindDefaults, error) {
+	return cloneKindDefaults(b.kinds[kind]), nil
 }
 
 // ReleaseStaleSlots mirrors RedisBackend.ReleaseStaleSlots. Under the

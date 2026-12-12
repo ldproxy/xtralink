@@ -39,6 +39,10 @@ type Backend interface {
 	// its kind's waiting list until it holds the kind's slot; only then is
 	// it started as above. It gives the slot up once it is settled, which
 	// promotes the next waiting Job of its kind (s. OnConflict).
+	//
+	// Before any of that, the defaults registered for the Job's kind fill
+	// what it leaves unset (s. RegisterKind, ApplyKindDefaults); its
+	// follow-ups get the same when they are pushed in turn.
 	PushJob(job *model.Job) error
 	PushJobListen(job *model.Job, onProgress JobListener) error
 	// PushPartialJob enqueues a PartialJob. If untake is true, the partial
@@ -83,6 +87,13 @@ type Backend interface {
 	// ResetRunState forgets kind's run state, so its next Job starts
 	// without inputs._previous.
 	ResetRunState(kind string) error
+	// RegisterKind stores what every Job of kind gets on push, replacing
+	// what was registered before. A processor registers the kinds it
+	// processes when it starts, so a pusher needs no job definitions.
+	RegisterKind(kind string, defaults KindDefaults) error
+	// GetKind returns what is registered for kind, or nil if nothing is.
+	GetKind(kind string) (*KindDefaults, error)
+
 	// ReleaseStaleSlots frees exclusive slots that a crash left held: by
 	// a promoter's placeholder older than interval, by a Job that is gone,
 	// or by one settled longer than interval ago. Then it promotes every

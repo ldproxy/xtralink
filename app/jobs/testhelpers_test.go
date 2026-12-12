@@ -24,6 +24,8 @@ type fakeBackend struct {
 
 	runState      *model.RunState
 	resetRunState string
+
+	kinds map[string]jobs.KindDefaults
 }
 
 func (f *fakeBackend) IsEnabled() bool                                  { return true }
@@ -54,7 +56,21 @@ func (f *fakeBackend) ResetRunState(kind string) error {
 	return nil
 }
 func (f *fakeBackend) ReleaseStaleSlots(time.Duration) error { return nil }
-func (f *fakeBackend) Cancel(jobID string) (bool, error)     { return false, nil }
+
+func (f *fakeBackend) RegisterKind(kind string, defaults jobs.KindDefaults) error {
+	if f.kinds == nil {
+		f.kinds = map[string]jobs.KindDefaults{}
+	}
+	f.kinds[kind] = defaults
+	return nil
+}
+func (f *fakeBackend) GetKind(kind string) (*jobs.KindDefaults, error) {
+	if defaults, ok := f.kinds[kind]; ok {
+		return &defaults, nil
+	}
+	return nil, nil
+}
+func (f *fakeBackend) Cancel(jobID string) (bool, error) { return false, nil }
 
 func (f *fakeBackend) GetJobs() ([]*model.Job, error) { return f.getJobsResult, f.getJobsErr }
 

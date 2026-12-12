@@ -47,6 +47,8 @@ type RedisBackend struct {
 	keyWaiting        string
 	keyRunState       string
 	keyExclusiveKinds string
+	// Per kind: what its processors registered (s. RegisterKind).
+	keyKinds string
 
 	// Pub/sub channels behind Listen, scoped by cluster like the keys.
 	channelWork   string
@@ -83,6 +85,7 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 		keyWaiting:        prefix + "waiting:",
 		keyRunState:       prefix + "state:",
 		keyExclusiveKinds: prefix + "exclusive",
+		keyKinds:          prefix + "kinds:",
 		channelWork:       prefix + "events:work",
 		channelCancel:     prefix + "events:cancel",
 		channelJob:        prefix + "events:job",
@@ -261,10 +264,13 @@ func (b *RedisBackend) PushJob(job *model.Job) error {
 }
 
 func (b *RedisBackend) PushJobListen(job *model.Job, onProgress JobListener) error {
-	if err := ValidateJob(job); err != nil {
+	if err := prepareJob(b.Logger, job, b.GetKind, false); err != nil {
 		return err
 	}
+	return b.pushJob(job, onProgress)
+}
 
+func (b *RedisBackend) pushJob(job *model.Job, onProgress JobListener) error {
 	ctx := context.Background()
 	if _, noop := onProgress.(NoopJobListener); !noop && onProgress != nil {
 		b.watchJob(job.Id, onProgress)
@@ -588,6 +594,36 @@ func (b *RedisBackend) GetRunState(kind string) (*model.RunState, error) {
 
 func (b *RedisBackend) ResetRunState(kind string) error {
 	return b.client.Del(context.Background(), b.keyRunState+kind).Err()
+}
+
+func (b *RedisBackend) RegisterKind(kind string, defaults KindDefaults) error {
+	ctx := context.Background()
+	previous, err := b.GetKind(kind)
+	if err != nil {
+		return err
+	}
+	warnIfKindRedefined(b.Logger, kind, previous, &defaults)
+
+	encoded, err := json.Marshal(defaults)
+	if err != nil {
+		return err
+	}
+	return b.client.Set(ctx, b.keyKinds+kind, encoded, 0).Err()
+}
+
+func (b *RedisBackend) GetKind(kind string) (*KindDefaults, error) {
+	encoded, err := b.client.Get(context.Background(), b.keyKinds+kind).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var defaults KindDefaults
+	if err := json.Unmarshal(encoded, &defaults); err != nil {
+		return nil, fmt.Errorf("decoding registered defaults of %s: %w", kind, err)
+	}
+	return &defaults, nil
 }
 
 // ReleaseStaleSlots (s. Backend.ReleaseStaleSlots) promotes every kind,
@@ -1189,7 +1225,10 @@ func (b *RedisBackend) pushFollowUps(job *model.Job) error {
 	logFollowUpsPushed(b.Logger, job)
 
 	for _, followUp := range job.FollowUps {
-		if err := b.PushJob(&followUp); err != nil {
+		if err := prepareJob(b.Logger, &followUp, b.GetKind, true); err != nil {
+			return err
+		}
+		if err := b.pushJob(&followUp, NoopJobListener{}); err != nil {
 			return err
 		}
 	}
