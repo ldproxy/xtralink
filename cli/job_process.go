@@ -61,7 +61,7 @@ func RunJobWorkers(appCtx *app.AppContext, ctx context.Context, kind string) err
 	}
 
 	if queue := appCtx.Settings.General; queue.Queue == "rpc" && !queue.RPC.IsClient() {
-		stopServing, err := serveJobQueue(appCtx, queue.RPC.Listen)
+		stopServing, err := serveJobQueue(appCtx, queue.RPC)
 		if err != nil {
 			return err
 		}
@@ -78,19 +78,20 @@ func RunJobWorkers(appCtx *app.AppContext, ctx context.Context, kind string) err
 
 // serveJobQueue exposes this process's queue over JSON-RPC on listen, so
 // executors in client mode can work it, until the returned stop is called.
-func serveJobQueue(appCtx *app.AppContext, listen string) (stop func(), err error) {
-	listener, err := net.Listen("tcp", listen)
+func serveJobQueue(appCtx *app.AppContext, rpc app.RPCConfig) (stop func(), err error) {
+	listener, err := net.Listen("tcp", rpc.Listen)
 	if err != nil {
-		return nil, fmt.Errorf("serving job queue on %s: %w", listen, err)
+		return nil, fmt.Errorf("serving job queue on %s: %w", rpc.Listen, err)
 	}
 
-	server := &http.Server{Handler: libjobs.NewRPCHandler(appCtx.Jobs), ReadHeaderTimeout: 10 * time.Second}
+	handler := &libjobs.RPCHandler{Backend: appCtx.Jobs, AllowPush: rpc.AllowPush}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			appCtx.Logger.Error().Err(err).Msg("job queue rpc server stopped")
 		}
 	}()
-	appCtx.Logger.Info().Str("listen", listener.Addr().String()).Msg("serving job queue over rpc")
+	appCtx.Logger.Info().Str("listen", listener.Addr().String()).Bool("allowPush", rpc.AllowPush).Msg("serving job queue over rpc")
 
 	return func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

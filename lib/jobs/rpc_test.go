@@ -88,6 +88,24 @@ func TestRPC_ProducerMethodsAreNotExposed(t *testing.T) {
 	}
 }
 
+func TestRPC_PushJobIsServedWhenAllowed(t *testing.T) {
+	owner := NewMemoryBackend()
+	server := httptest.NewServer(&RPCHandler{Backend: owner, AllowPush: true})
+	t.Cleanup(server.Close)
+	remote := NewRemoteBackend(server.URL)
+
+	job := NewJob("job-1", uniqueType("job"), 1, "", nil)
+	if err := remote.PushJob(job); err != nil {
+		t.Fatalf("PushJob: %v", err)
+	}
+	if got, _ := owner.GetJob(job.Id); got == nil {
+		t.Errorf("job %s did not reach the owner's queue", job.Id)
+	}
+	if _, err := remote.Cancel(job.Id); !isRPCError(err, rpcMethodNotFound) {
+		t.Errorf("Cancel error = %v, want method not found: AllowPush allows pushing only", err)
+	}
+}
+
 type failingDone struct{ *MemoryBackend }
 
 func (failingDone) Done(string) error { return errors.New("store unavailable") }

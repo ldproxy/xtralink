@@ -63,6 +63,10 @@ type RPCConfig struct {
 	Listen string `yaml:"listen,omitempty"`
 	// URL is the queue endpoint to connect to in client mode.
 	URL string `yaml:"url,omitempty"`
+	// AllowPush lets clients push Jobs to the queue served on Listen. Off by
+	// default: the endpoint has no authentication, and a pushed Job runs a
+	// workflow with inputs the client chose.
+	AllowPush bool `yaml:"allowPush,omitempty"`
 }
 
 func (c RPCConfig) IsClient() bool { return c.URL != "" }
@@ -482,6 +486,8 @@ func validateRPC(cfg *GeneralConfig) error {
 		return fmt.Errorf("settings.rpc: set either listen (server mode) or url (client mode), not both")
 	case cfg.RPC.Listen == "" && cfg.RPC.URL == "":
 		return fmt.Errorf("settings.queue=rpc requires settings.rpc.listen (server mode) or settings.rpc.url (client mode)")
+	case cfg.RPC.AllowPush && cfg.RPC.URL != "":
+		return fmt.Errorf("settings.rpc.allowPush only applies to the server (listen), not to a client (url)")
 	}
 	return nil
 }

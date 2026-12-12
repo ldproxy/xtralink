@@ -19,7 +19,10 @@ import (
 // Only what a Runner needs to execute PartialJobs is exposed (s.
 // rpcMethods). Producer and admin calls - PushJob, Cancel, ResetRunState -
 // stay with the process that owns the queue, so anyone who can reach the
-// endpoint can work the queue, but not fill or dismiss it.
+// endpoint can work the queue, but not fill or dismiss it. The endpoint has
+// no authentication, and a pushed Job runs a workflow with inputs the caller
+// chose, so PushJob is only served when the owner opts in (s.
+// RPCHandler.AllowPush).
 
 const (
 	rpcVersion = "2.0"
@@ -206,6 +209,14 @@ var rpcMethods = map[string]rpcMethod{
 	},
 }
 
+var rpcPushMethod rpcMethod = func(b Backend, p []json.RawMessage) (any, error) {
+	var job model.Job
+	if err := decodeParams(p, &job); err != nil {
+		return nil, err
+	}
+	return nil, b.PushJob(&job)
+}
+
 type invalidParamsError struct{ error }
 
 func decodeParams(params []json.RawMessage, targets ...any) error {
@@ -224,6 +235,9 @@ func decodeParams(params []json.RawMessage, targets ...any) error {
 // bytes (Handle, used by the FFI passthrough) or over HTTP.
 type RPCHandler struct {
 	Backend Backend
+	// AllowPush also serves PushJob, so a process in client mode can fill
+	// the queue, e.g. `job push` or a job:push step on a remote executor.
+	AllowPush bool
 }
 
 func NewRPCHandler(backend Backend) *RPCHandler {
@@ -254,6 +268,9 @@ func (h *RPCHandler) handle(raw []byte) rpcResponse {
 	}
 
 	method, ok := rpcMethods[request.Method]
+	if !ok && h.AllowPush && request.Method == "PushJob" {
+		method, ok = rpcPushMethod, true
+	}
 	if !ok {
 		return rpcFailure(request.ID, rpcMethodNotFound, "method not available: "+request.Method)
 	}

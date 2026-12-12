@@ -276,10 +276,12 @@ func TestLoadSettings_RPCQueueModes(t *testing.T) {
 		wantClient bool
 		wantErr    bool
 	}{
-		"server":  {rpc: "    listen: \":7080\"\n", wantClient: false},
-		"client":  {rpc: "    url: http://queue:7080/\n", wantClient: true},
-		"both":    {rpc: "    listen: \":7080\"\n    url: http://queue:7080/\n", wantErr: true},
-		"neither": {rpc: "    listen: \"\"\n", wantErr: true},
+		"server":               {rpc: "    listen: \":7080\"\n", wantClient: false},
+		"client":               {rpc: "    url: http://queue:7080/\n", wantClient: true},
+		"both":                 {rpc: "    listen: \":7080\"\n    url: http://queue:7080/\n", wantErr: true},
+		"neither":              {rpc: "    listen: \"\"\n", wantErr: true},
+		"server allowing push": {rpc: "    listen: \":7080\"\n    allowPush: true\n", wantClient: false},
+		"client allowing push": {rpc: "    url: http://queue:7080/\n    allowPush: true\n", wantErr: true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

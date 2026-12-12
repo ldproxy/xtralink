@@ -210,7 +210,7 @@ func TestServeJobQueue_ServesTheOwnedQueue(t *testing.T) {
 	appCtx := &app.AppContext{Logger: zerolog.Nop(), Jobs: owner}
 
 	listen := freeLocalAddress(t)
-	stop, err := serveJobQueue(appCtx, listen)
+	stop, err := serveJobQueue(appCtx, app.RPCConfig{Listen: listen})
 	if err != nil {
 		t.Fatalf("serveJobQueue: %v", err)
 	}

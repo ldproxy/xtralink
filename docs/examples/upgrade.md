@@ -71,6 +71,8 @@ echo "applying $1"
 
 ## Running it
 
+With `queue: rpc` instead of Redis, the process serving the queue (`rpc.listen`) needs `rpc.allowPush: true`, otherwise `job push` from a client (`rpc.url`) is refused.
+
 ```sh
 chmod +x apply-upgrade
 xtralink job process upgrade &
