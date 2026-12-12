@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ldproxy/xtralink/model"
 	"github.com/rs/zerolog"
@@ -47,6 +50,13 @@ type MemoryBackend struct {
 	taken  map[string]bool
 	failed []string
 
+	// slots[kind] holds the id of the exclusive Job of that kind that is
+	// active, waiting[kind] the ids of those waiting for it, oldest first,
+	// and runStates[kind] what its last successful run carried.
+	slots     map[string]string
+	waiting   map[string][]string
+	runStates map[string]*model.RunState
+
 	// Logger receives debug/trace output about setup, cleanup, sequence
 	// and followUps decisions. Defaults to a no-op logger.
 	Logger zerolog.Logger
@@ -59,6 +69,9 @@ func NewMemoryBackend() *MemoryBackend {
 		queues:    map[string]map[int][]string{},
 		taken:     map[string]bool{},
 		listeners: map[string]JobListener{},
+		slots:     map[string]string{},
+		waiting:   map[string][]string{},
+		runStates: map[string]*model.RunState{},
 		Logger:    zerolog.Nop(),
 	}
 }
@@ -92,11 +105,25 @@ func clonePartialJob(p *model.PartialJob) *model.PartialJob {
 	return &out
 }
 
+func cloneRunState(s *model.RunState) *model.RunState {
+	if s == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(s)
+	var out model.RunState
+	_ = json.Unmarshal(raw, &out)
+	return &out
+}
+
 func (b *MemoryBackend) PushJob(job *model.Job) error {
 	return b.PushJobListen(job, NoopJobListener{})
 }
 
 func (b *MemoryBackend) PushJobListen(job *model.Job, onProgress JobListener) error {
+	if err := ValidateJob(job); err != nil {
+		return err
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.pushJobLocked(job, onProgress)
@@ -110,11 +137,91 @@ func (b *MemoryBackend) pushJobLocked(job *model.Job, onProgress JobListener) er
 	onProgress.OnProgress(*cloneJob(job))
 	logJobPushed(b.Logger, job)
 
+	if isExclusive(stored) {
+		b.waiting[stored.Kind] = append(b.waiting[stored.Kind], stored.Id)
+		return b.promoteLocked(stored.Kind)
+	}
+	return b.startLocked(stored)
+}
+
+// startLocked queues what job runs first (s. Backend.PushJob). job must be
+// the stored Job.
+func (b *MemoryBackend) startLocked(job *model.Job) error {
 	if job.Setup != nil {
 		return b.pushPartialJobLocked(job.Setup, false)
 	}
+	return b.queuePartialsLocked(job)
+}
 
-	return b.queuePartialsLocked(stored)
+// promoteLocked mirrors RedisBackend.promote. The mutex does what the
+// placeholder does there: nobody can push or cancel between choosing a
+// waiting Job and handing it the slot.
+func (b *MemoryBackend) promoteLocked(kind string) error {
+	if _, held := b.slots[kind]; held {
+		return nil
+	}
+	waiting := slices.DeleteFunc(b.waiting[kind], func(id string) bool { return b.jobs[id] == nil })
+	if len(waiting) == 0 {
+		delete(b.waiting, kind)
+		return nil
+	}
+
+	chosen, superseded := chooseWaiting(onConflictOf(b.jobs[waiting[len(waiting)-1]]), waiting)
+	b.waiting[kind] = slices.DeleteFunc(waiting, func(id string) bool {
+		return id == chosen || slices.Contains(superseded, id)
+	})
+	for _, id := range superseded {
+		b.dismissWaitingLocked(b.jobs[id], supersededError(chosen))
+	}
+
+	job := b.jobs[chosen]
+	b.slots[kind] = chosen
+	if state := b.runStates[kind]; state != nil && len(carriedOutputKeys(job)) > 0 {
+		job.Inputs = withPrevious(job.Inputs, cloneRunState(state))
+	}
+	logJobPromoted(b.Logger, job, len(superseded))
+	return b.startLocked(job)
+}
+
+// dismissWaitingLocked settles a Job that never held its slot. Nothing of
+// it ever ran, so there is nothing to clean up either: its cleanup is
+// dismissed with it.
+func (b *MemoryBackend) dismissWaitingLocked(job *model.Job, reason string) {
+	now := nowMillis()
+	job.Status = model.StatusDISMISSED
+	if reason != "" {
+		job.Errors = append(job.Errors, reason)
+	}
+	job.FinishedAt = now
+	job.UpdatedAt = now
+	if job.Cleanup != nil {
+		job.Cleanup.Status = model.StatusDISMISSED
+		job.Cleanup.FinishedAt = now
+	}
+	logJobFinished(b.Logger, job, "waiting job dismissed")
+
+	if listener := b.listeners[job.Id]; listener != nil {
+		listener.OnProgress(*cloneJob(job))
+	}
+}
+
+// onSettledLocked mirrors RedisBackend.onSettled.
+func (b *MemoryBackend) onSettledLocked(job *model.Job, followUps bool) error {
+	if isExclusive(job) {
+		if job.GetStatus() == model.StatusSUCCESSFUL && len(carriedOutputKeys(job)) > 0 {
+			b.runStates[job.Kind] = cloneRunState(newRunState(job))
+		}
+		if b.slots[job.Kind] == job.Id {
+			delete(b.slots, job.Kind)
+			if err := b.promoteLocked(job.Kind); err != nil {
+				return err
+			}
+		}
+	}
+	if !followUps {
+		return nil
+	}
+	return b.pushFollowUpsLocked(job)
 }
 
 // queuePartialsLocked mirrors RedisBackend.queuePartials. job must be the
@@ -310,7 +417,7 @@ func (b *MemoryBackend) onPartialJobDoneLocked(partialJob *model.PartialJob) err
 			listener.OnProgress(*cloneJob(job))
 		}
 
-		return b.pushFollowUpsLocked(job)
+		return b.onSettledLocked(job, true)
 	}
 
 	job.UpdatedAt = nowMillis()
@@ -360,7 +467,7 @@ func (b *MemoryBackend) onPartialJobPermanentlyFailedLocked(partialJob *model.Pa
 		if listener != nil {
 			listener.OnProgress(*cloneJob(job))
 		}
-		return nil
+		return b.onSettledLocked(job, false)
 	}
 
 	// A sequenced Job is a pipeline: every later part was written assuming
@@ -432,8 +539,7 @@ func (b *MemoryBackend) finalizeIfDoneLocked(job *model.Job) error {
 	if job.Cleanup != nil {
 		return b.pushPartialJobLocked(job.Cleanup, false)
 	}
-
-	return b.pushFollowUpsLocked(job)
+	return b.onSettledLocked(job, true)
 }
 
 // forceFailLocked mirrors RedisBackend.forceFail: it ends a Job as failed
@@ -462,7 +568,7 @@ func (b *MemoryBackend) forceFailLocked(job *model.Job, errors []string) error {
 	if job.Cleanup != nil {
 		return b.pushPartialJobLocked(job.Cleanup, false)
 	}
-	return nil
+	return b.onSettledLocked(job, true)
 }
 
 // pushFollowUpsLocked mirrors RedisBackend.pushFollowUps, including its
@@ -603,11 +709,16 @@ func (b *MemoryBackend) Cancel(jobID string) (bool, error) {
 		return false, nil
 	}
 
-	job.Status = model.StatusDISMISSED
-	job.UpdatedAt = nowMillis()
 	for s := range b.subscribers {
 		s.notifyCancel(jobID)
 	}
+	if b.removeWaitingLocked(job) {
+		b.dismissWaitingLocked(job, "")
+		return true, nil
+	}
+
+	job.Status = model.StatusDISMISSED
+	job.UpdatedAt = nowMillis()
 
 	queued, _ := b.livePartialsLocked(jobID)
 	b.Logger.Debug().Str("job", jobID).Int("droppedQueued", len(queued)).Msg("job cancelled")
@@ -619,6 +730,18 @@ func (b *MemoryBackend) Cancel(jobID string) (bool, error) {
 		return true, err
 	}
 	return true, nil
+}
+
+// removeWaitingLocked takes job off its kind's waiting list and reports
+// whether it was on it.
+func (b *MemoryBackend) removeWaitingLocked(job *model.Job) bool {
+	waiting := b.waiting[job.Kind]
+	i := slices.Index(waiting, job.Id)
+	if i < 0 {
+		return false
+	}
+	b.waiting[job.Kind] = slices.Delete(waiting, i, i+1)
+	return true
 }
 
 // livePartialsLocked reports which of jobID's PartialJobs are still waiting
@@ -700,7 +823,7 @@ func (b *MemoryBackend) finalizeIfDismissedLocked(job *model.Job) error {
 	if job.Cleanup != nil {
 		return b.pushPartialJobLocked(job.Cleanup, false)
 	}
-	return nil
+	return b.onSettledLocked(job, true)
 }
 
 // DoneJob is a plain removal of the Job. The listener goes with it: there is
@@ -711,6 +834,43 @@ func (b *MemoryBackend) DoneJob(jobID string) error {
 
 	delete(b.jobs, jobID)
 	delete(b.listeners, jobID)
+	return nil
+}
+
+func (b *MemoryBackend) GetRunState(kind string) (*model.RunState, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return cloneRunState(b.runStates[kind]), nil
+}
+
+func (b *MemoryBackend) ResetRunState(kind string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	delete(b.runStates, kind)
+	return nil
+}
+
+// ReleaseStaleSlots mirrors RedisBackend.ReleaseStaleSlots. Under the
+// mutex no promote or release is ever caught halfway, so this only finds
+// what a bug left behind; it is here so both backends answer the sweep
+// the same way.
+func (b *MemoryBackend) ReleaseStaleSlots(interval time.Duration) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	for kind, holder := range b.slots {
+		if staleHolder(holder, b.jobs[holder], interval) {
+			logStaleSlotReleased(b.Logger, kind, holder)
+			delete(b.slots, kind)
+		}
+	}
+	for _, kind := range slices.Collect(maps.Keys(b.waiting)) {
+		if err := b.promoteLocked(kind); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

@@ -232,8 +232,11 @@ const probeTTL = time.Minute
 // keyProbes run in order on one key: each finds the key the way the ones
 // before it left it.
 var keyProbes = []probe{
-	{[]string{"SET"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
-		return c.SetNX(ctx, key+":lock", "1", probeTTL).Err()
+	{[]string{"SET", "GET"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
+		if err := c.SetNX(ctx, key+":lock", "1", probeTTL).Err(); err != nil {
+			return err
+		}
+		return c.Get(ctx, key+":lock").Err()
 	}},
 	{[]string{"EXPIRE"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
 		return c.Expire(ctx, key+":lock", probeTTL).Err()
@@ -267,11 +270,14 @@ var keyProbes = []probe{
 		c.Expire(ctx, key, probeTTL)
 		return c.LPush(ctx, key, "a").Err()
 	}},
-	{[]string{"LRANGE", "LPOS"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
+	{[]string{"LRANGE", "LPOS", "LLEN"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
 		if err := c.LRange(ctx, key, 0, -1).Err(); err != nil {
 			return err
 		}
-		return c.LPos(ctx, key, "b", redis.LPosArgs{}).Err()
+		if err := c.LPos(ctx, key, "b", redis.LPosArgs{}).Err(); err != nil {
+			return err
+		}
+		return c.LLen(ctx, key).Err()
 	}},
 	{[]string{"LREM"}, func(ctx context.Context, c redis.UniversalClient, key string) error {
 		return c.LRem(ctx, key, 0, "a").Err()

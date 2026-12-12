@@ -48,7 +48,8 @@ func (p *JobProcessor) orphanTimeout() time.Duration {
 // fallback for missed events.
 //
 // Alongside dispatch it runs the housekeeping sweeps: reclaiming orphaned
-// PartialJobs and removing long-finished Jobs.
+// PartialJobs, removing long-finished Jobs and freeing exclusive slots a
+// crash left held.
 type Runner struct {
 	Backend     Backend
 	Executor    string
@@ -65,8 +66,8 @@ type Runner struct {
 	// (the default) disables the timer: the processor is expected to re-push
 	// the PartialJob itself.
 	OnHoldRetryInterval time.Duration
-	// HousekeepingInterval is how often the orphan and cleanup sweeps run Zero
-	// or less disables both.
+	// HousekeepingInterval is how often the orphan, cleanup and stale-slot
+	// sweeps run. Zero or less disables them.
 	HousekeepingInterval time.Duration
 	// HeartbeatInterval is how often the Runner refreshes UpdatedAt of the
 	// PartialJobs it is running, which tells the orphan sweeps of other
@@ -558,6 +559,7 @@ func (r *Runner) sweep() {
 	r.Logger.Trace().Msg("housekeeping sweep")
 	r.reapOrphans()
 	r.cleanupFinishedJobs()
+	r.reportError(r.Backend.ReleaseStaleSlots(r.HousekeepingInterval))
 }
 
 // recoverPanic is deferred at the top of every goroutine the Runner starts.

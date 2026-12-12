@@ -81,3 +81,12 @@ func logStaleUpdate(logger zerolog.Logger, partialJobID string) {
 func logStaleRequeue(logger zerolog.Logger, partialJobID string) {
 	logger.Debug().Str("partialJob", partialJobID).Msg("partial job no longer in the take seen by the caller, not re-queued")
 }
+
+func logJobPromoted(logger zerolog.Logger, job *model.Job, superseded int) {
+	logger.Debug().Str("job", job.Id).Str("kind", job.Kind).Int("superseded", superseded).
+		Bool("previous", job.Inputs[previousInput] != nil).Msg("exclusive job promoted")
+}
+
+func logStaleSlotReleased(logger zerolog.Logger, kind, holder string) {
+	logger.Debug().Str("kind", kind).Str("holder", holder).Msg("stale exclusive slot released")
+}

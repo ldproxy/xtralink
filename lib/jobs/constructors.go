@@ -89,6 +89,9 @@ func NewJobFromConfiguration(cfg model.JobConfiguration) model.Job {
 	job.Progress = cfg.Progress
 	job.TtlSeconds = cfg.TtlSeconds
 	job.Partials = cfg.Partials
+	job.Exclusive = cfg.Exclusive
+	job.OnConflict = cfg.OnConflict
+	job.CarryOutputs = cfg.CarryOutputs
 
 	if cfg.Sequential {
 		job.Sequence = &model.JobSequence{Current: 0, Remaining: 0}

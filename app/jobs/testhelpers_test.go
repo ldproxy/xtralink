@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/ldproxy/xtralink/lib/jobs"
 	"github.com/ldproxy/xtralink/model"
+	"time"
 )
 
 // fakeBackend is a minimal in-memory jobs.Backend stub used to test this
@@ -20,6 +21,9 @@ type fakeBackend struct {
 
 	getJobsResult []*model.Job
 	getJobsErr    error
+
+	runState      *model.RunState
+	resetRunState string
 }
 
 func (f *fakeBackend) IsEnabled() bool                                  { return true }
@@ -44,7 +48,13 @@ func (f *fakeBackend) Done(partialJobID string) error { return nil }
 
 func (f *fakeBackend) Error(partialJobID, message string, retry bool) error { return nil }
 func (f *fakeBackend) DoneJob(jobID string) error                           { return nil }
-func (f *fakeBackend) Cancel(jobID string) (bool, error)                    { return false, nil }
+func (f *fakeBackend) GetRunState(kind string) (*model.RunState, error)     { return f.runState, nil }
+func (f *fakeBackend) ResetRunState(kind string) error {
+	f.resetRunState = kind
+	return nil
+}
+func (f *fakeBackend) ReleaseStaleSlots(time.Duration) error { return nil }
+func (f *fakeBackend) Cancel(jobID string) (bool, error)     { return false, nil }
 
 func (f *fakeBackend) GetJobs() ([]*model.Job, error) { return f.getJobsResult, f.getJobsErr }
 

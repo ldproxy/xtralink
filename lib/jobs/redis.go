@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -38,6 +39,15 @@ type RedisBackend struct {
 	// priority, so that listing them needs no KEYS scan.
 	keyJobIDs string
 	keyTypes  string
+	// Per exclusive kind: the slot (the active Job's id, or a promoter's
+	// placeholder), the waiting list (Job ids, oldest first), the run
+	// state, and the claim a sweep takes on a stale holder; plus the set of
+	// every exclusive kind, so the sweep finds them without a KEYS scan.
+	keySlot           string
+	keyWaiting        string
+	keyRunState       string
+	keyReleased       string
+	keyExclusiveKinds string
 
 	// Pub/sub channels behind Listen, scoped by cluster like the keys.
 	channelWork   string
@@ -60,20 +70,25 @@ type RedisBackend struct {
 func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend {
 	prefix := RedisKeyPrefix(cluster)
 	return &RedisBackend{
-		client:        client,
-		keyPriorities: prefix + "priorities:",
-		keyQueue:      prefix + "queue:",
-		keyPartial:    prefix + "partial:",
-		keyJob:        prefix + "job:",
-		keyTaken:      prefix + "taken",
-		keyFailed:     prefix + "failed",
-		keyFinalized:  prefix + "finalized:",
-		keyJobIDs:     prefix + "jobids",
-		keyTypes:      prefix + "types",
-		channelWork:   prefix + "events:work",
-		channelCancel: prefix + "events:cancel",
-		channelJob:    prefix + "events:job",
-		Logger:        zerolog.Nop(),
+		client:            client,
+		keyPriorities:     prefix + "priorities:",
+		keyQueue:          prefix + "queue:",
+		keyPartial:        prefix + "partial:",
+		keyJob:            prefix + "job:",
+		keyTaken:          prefix + "taken",
+		keyFailed:         prefix + "failed",
+		keyFinalized:      prefix + "finalized:",
+		keyJobIDs:         prefix + "jobids",
+		keyTypes:          prefix + "types",
+		keySlot:           prefix + "slot:",
+		keyWaiting:        prefix + "waiting:",
+		keyRunState:       prefix + "state:",
+		keyReleased:       prefix + "released:",
+		keyExclusiveKinds: prefix + "exclusive",
+		channelWork:       prefix + "events:work",
+		channelCancel:     prefix + "events:cancel",
+		channelJob:        prefix + "events:job",
+		Logger:            zerolog.Nop(),
 	}
 }
 
@@ -248,6 +263,10 @@ func (b *RedisBackend) PushJob(job *model.Job) error {
 }
 
 func (b *RedisBackend) PushJobListen(job *model.Job, onProgress JobListener) error {
+	if err := ValidateJob(job); err != nil {
+		return err
+	}
+
 	ctx := context.Background()
 	if _, noop := onProgress.(NoopJobListener); !noop && onProgress != nil {
 		b.watchJob(job.Id, onProgress)
@@ -258,10 +277,315 @@ func (b *RedisBackend) PushJobListen(job *model.Job, onProgress JobListener) err
 		return err
 	}
 	logJobPushed(b.Logger, job)
+	if isExclusive(job) {
+		return b.wait(ctx, job)
+	}
+	return b.start(job)
+}
+
+// start queues what job runs first (s. Backend.PushJob).
+func (b *RedisBackend) start(job *model.Job) error {
 	if job.Setup != nil {
 		return b.PushPartialJob(job.Setup, false)
 	}
 	return b.queuePartials(job)
+}
+
+// wait appends an exclusive Job to its kind's waiting list, then tries to
+// promote it. It always goes through the list, even when the slot is free:
+// promote is the only place that decides which Job runs (s. OnConflict).
+func (b *RedisBackend) wait(ctx context.Context, job *model.Job) error {
+	if _, err := b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.RPush(ctx, b.keyWaiting+job.Kind, job.Id)
+		pipe.SAdd(ctx, b.keyExclusiveKinds, job.Kind)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return b.promote(ctx, job.Kind)
+}
+
+// promote hands kind's slot to a waiting Job, if the slot is free and a Job
+// is waiting. Whoever sets the placeholder is the only promoter until it
+// lets go, so choosing by onConflict races no other promoter, only pushes
+// appending and cancels removing, and LREM settles those.
+//
+// The re-check after DEL closes the interleaving where a push appends
+// while a promoter holds the placeholder with nothing popped: that push's
+// own promote found the slot taken, so this loop is the only one left to
+// see its Job.
+//
+// An error leaves the placeholder in place; the sweep frees it (s.
+// ReleaseStaleSlots).
+func (b *RedisBackend) promote(ctx context.Context, kind string) error {
+	slot := b.keySlot + kind
+	for {
+		claimed, err := b.client.SetNX(ctx, slot, newPlaceholder(), 0).Result()
+		if err != nil || !claimed {
+			return err
+		}
+
+		job, err := b.popWaiting(ctx, kind)
+		if err != nil {
+			return err
+		}
+		if job != nil {
+			return b.startPromoted(ctx, job)
+		}
+
+		if err := b.client.Del(ctx, slot).Err(); err != nil {
+			return err
+		}
+		waiting, err := b.client.LLen(ctx, b.keyWaiting+kind).Result()
+		if err != nil || waiting == 0 {
+			return err
+		}
+	}
+}
+
+// popWaiting takes the Job to promote off kind's waiting list and
+// dismisses the ones it supersedes, or returns nil if none is waiting. The
+// policy is the newest waiting Job's, the latest word on how the kind
+// wants to run. An id whose LREM removes nothing was cancelled meanwhile
+// and is passed over.
+func (b *RedisBackend) popWaiting(ctx context.Context, kind string) (*model.Job, error) {
+	key := b.keyWaiting + kind
+	for {
+		waiting, err := b.client.LRange(ctx, key, 0, -1).Result()
+		if err != nil || len(waiting) == 0 {
+			return nil, err
+		}
+		newest, err := b.getJob(ctx, waiting[len(waiting)-1])
+		if err != nil {
+			return nil, err
+		}
+		chosenID, superseded := chooseWaiting(onConflictOf(newest), waiting)
+
+		removed, err := b.client.LRem(ctx, key, 1, chosenID).Result()
+		if err != nil {
+			return nil, err
+		}
+		if removed == 0 {
+			continue
+		}
+		chosen, err := b.getJob(ctx, chosenID)
+		if err != nil {
+			return nil, err
+		}
+		if chosen == nil {
+			continue
+		}
+
+		for _, id := range superseded {
+			removed, err := b.client.LRem(ctx, key, 1, id).Result()
+			if err != nil {
+				return nil, err
+			}
+			if removed == 0 {
+				continue
+			}
+			if err := b.dismissWaiting(ctx, id, supersededError(chosenID)); err != nil {
+				return nil, err
+			}
+		}
+		logJobPromoted(b.Logger, chosen, len(superseded))
+		return chosen, nil
+	}
+}
+
+// startPromoted gives job the slot and starts it. A Cancel that lost the
+// race for job's waiting entry may have dismissed it since popWaiting read
+// it, so it is read again once it holds the slot: a dismissed Job is wound
+// down instead of started, and one already settled lets the slot go,
+// since its own release may have run before it held it.
+func (b *RedisBackend) startPromoted(ctx context.Context, job *model.Job) error {
+	if err := b.client.Set(ctx, b.keySlot+job.Kind, job.Id, 0).Err(); err != nil {
+		return err
+	}
+	defer b.publishJobChanged(ctx, job.Id)
+
+	fresh, err := b.getJob(ctx, job.Id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case fresh == nil || IsSettled(fresh):
+		return b.release(ctx, job.Kind, job.Id)
+	case fresh.FinishedAt > 0:
+		return nil // its cleanup settles it, and that releases the slot
+	case fresh.Status == model.StatusDISMISSED:
+		return b.finalizeIfDismissed(ctx, fresh)
+	}
+
+	if err := b.injectPrevious(ctx, fresh); err != nil {
+		return err
+	}
+	return b.start(fresh)
+}
+
+// injectPrevious writes the kind's run state into job's inputs, at
+// promotion rather than at push, so a Job pushed while its predecessor
+// runs sees that predecessor's outputs. Nobody else writes the inputs of a
+// Job that has only just got its slot, so the whole map is replaced.
+func (b *RedisBackend) injectPrevious(ctx context.Context, job *model.Job) error {
+	if len(carriedOutputKeys(job)) == 0 {
+		return nil
+	}
+	state, err := b.GetRunState(job.Kind)
+	if err != nil || state == nil {
+		return err
+	}
+	job.Inputs = withPrevious(job.Inputs, state)
+	return b.jsonSet(ctx, b.keyJob+job.Id, "$.inputs", job.Inputs)
+}
+
+// dismissWaiting settles a Job that never held its slot. Nothing of it
+// ever ran, so there is nothing to clean up either: its cleanup is
+// dismissed with it. The finalize claim keeps it from racing anything
+// else that might finish the Job.
+func (b *RedisBackend) dismissWaiting(ctx context.Context, jobID, reason string) error {
+	defer b.publishJobChanged(ctx, jobID)
+
+	job, err := b.getJob(ctx, jobID)
+	if err != nil || job == nil {
+		return err
+	}
+	claimed, err := b.client.SetNX(ctx, b.keyFinalized+jobID, "1", 24*time.Hour).Result()
+	if err != nil || !claimed {
+		return err
+	}
+
+	if reason != "" {
+		if err := b.mergeErrors(ctx, jobID, []string{reason}); err != nil {
+			return err
+		}
+		job.Errors = append(job.Errors, reason)
+	}
+	now := nowMillis()
+	fields := map[string]any{
+		"$.status":     model.StatusDISMISSED,
+		"$.finishedAt": now,
+		"$.updatedAt":  now,
+	}
+	if job.Cleanup != nil {
+		fields["$.cleanup.status"] = model.StatusDISMISSED
+		fields["$.cleanup.finishedAt"] = now
+	}
+	if err := b.finish(ctx, jobID, fields); err != nil {
+		return err
+	}
+	job.Status = model.StatusDISMISSED
+	logJobFinished(b.Logger, job, "waiting job dismissed")
+	return nil
+}
+
+// onSettled is where a Job's end of life is handled, called from every
+// point that settles one. In order: an exclusive Job's run state, so the
+// Job promoted next already sees it; its slot; and the follow-ups, which
+// may be exclusive Jobs of the same kind waiting for that slot.
+//
+// followUps is false only for a failed cleanup, which never spawned them;
+// every other refusal is pushFollowUps' own.
+func (b *RedisBackend) onSettled(ctx context.Context, jobID string, followUps bool) error {
+	job, err := b.getJob(ctx, jobID)
+	if err != nil || job == nil {
+		return err
+	}
+
+	if isExclusive(job) {
+		if job.Status == model.StatusSUCCESSFUL && len(carriedOutputKeys(job)) > 0 {
+			if err := b.jsonSet(ctx, b.keyRunState+job.Kind, "$", newRunState(job)); err != nil {
+				return err
+			}
+		}
+		if err := b.release(ctx, job.Kind, jobID); err != nil {
+			return err
+		}
+	}
+
+	if !followUps {
+		return nil
+	}
+	return b.pushFollowUps(job)
+}
+
+// release frees kind's slot if jobID holds it, and promotes the next Job.
+func (b *RedisBackend) release(ctx context.Context, kind, jobID string) error {
+	holder, err := b.client.Get(ctx, b.keySlot+kind).Result()
+	if err == redis.Nil {
+		return nil
+	}
+	if err != nil || holder != jobID {
+		return err
+	}
+	if err := b.client.Del(ctx, b.keySlot+kind).Err(); err != nil {
+		return err
+	}
+	return b.promote(ctx, kind)
+}
+
+func (b *RedisBackend) GetRunState(kind string) (*model.RunState, error) {
+	var state model.RunState
+	ok, err := b.jsonGet(context.Background(), b.keyRunState+kind, &state)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &state, nil
+}
+
+func (b *RedisBackend) ResetRunState(kind string) error {
+	return b.client.Del(context.Background(), b.keyRunState+kind).Err()
+}
+
+// ReleaseStaleSlots (s. Backend.ReleaseStaleSlots) promotes every kind,
+// not only those it freed a slot of: a crash between appending to the
+// waiting list and promoting leaves a free slot with Jobs waiting.
+func (b *RedisBackend) ReleaseStaleSlots(interval time.Duration) error {
+	ctx := context.Background()
+	kinds, err := b.client.SMembers(ctx, b.keyExclusiveKinds).Result()
+	if err != nil {
+		return err
+	}
+	for _, kind := range kinds {
+		if err := b.releaseIfStale(ctx, kind, interval); err != nil {
+			return err
+		}
+		if err := b.promote(ctx, kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// releaseIfStale frees kind's slot if its holder is stale. Every Runner
+// sweeps, so two of them can see the same stale holder; the claim on that
+// holder lets only one delete the slot, or the other would delete the slot
+// of the Job the first one promoted.
+func (b *RedisBackend) releaseIfStale(ctx context.Context, kind string, interval time.Duration) error {
+	holder, err := b.client.Get(ctx, b.keySlot+kind).Result()
+	if err == redis.Nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var job *model.Job
+	if !strings.HasPrefix(holder, placeholderPrefix) {
+		if job, err = b.getJob(ctx, holder); err != nil {
+			return err
+		}
+	}
+	if !staleHolder(holder, job, interval) {
+		return nil
+	}
+
+	claimed, err := b.client.SetNX(ctx, b.keyReleased+kind+":"+holder, "1", 24*time.Hour).Result()
+	if err != nil || !claimed {
+		return err
+	}
+	logStaleSlotReleased(b.Logger, kind, holder)
+	return b.client.Del(ctx, b.keySlot+kind).Err()
 }
 
 // queuePartials queues the PartialJobs job.Partials names, the Job's total
@@ -554,7 +878,7 @@ func (b *RedisBackend) onPartialJobDone(ctx context.Context, partialJob *model.P
 		if err := b.syncEmbeddedPartialJob(ctx, job.Id, "cleanup", partialJob); err != nil {
 			return err
 		}
-		return b.pushFollowUps(job)
+		return b.onSettled(ctx, job.Id, true)
 	}
 
 	if err := b.jsonSet(ctx, b.keyJob+job.Id, "$.updatedAt", nowMillis()); err != nil {
@@ -626,7 +950,10 @@ func (b *RedisBackend) onPartialJobPermanentlyFailed(ctx context.Context, partia
 		}
 		// Last, because a finished cleanup is what tells a progress
 		// listener the Job is settled (s. jobSettled).
-		return b.syncEmbeddedPartialJob(ctx, job.Id, "cleanup", partialJob)
+		if err := b.syncEmbeddedPartialJob(ctx, job.Id, "cleanup", partialJob); err != nil {
+			return err
+		}
+		return b.onSettled(ctx, job.Id, false)
 	}
 
 	// A sequenced Job is a pipeline: every later part was written assuming
@@ -738,9 +1065,7 @@ func (b *RedisBackend) finalizeIfDone(ctx context.Context, job *model.Job) error
 	if job.Cleanup != nil {
 		return b.PushPartialJob(job.Cleanup, false)
 	}
-	// fresh, not job: the follow-up decision turns on whether anything
-	// failed, and only the reread carries every PartialJob's errors.
-	return b.pushFollowUps(fresh)
+	return b.onSettled(ctx, job.Id, true)
 }
 
 // forceFail marks a Job as finished-with-errors regardless of isDone() -
@@ -781,7 +1106,7 @@ func (b *RedisBackend) forceFail(ctx context.Context, job *model.Job, errors []s
 	if job.Cleanup != nil {
 		return b.PushPartialJob(job.Cleanup, false)
 	}
-	return nil
+	return b.onSettled(ctx, job.Id, true)
 }
 
 // pushFollowUps spawns the Job's follow-up Jobs. It declines for a
@@ -931,6 +1256,17 @@ func (b *RedisBackend) Cancel(jobID string) (bool, error) {
 		return false, nil
 	}
 
+	if isExclusive(job) {
+		removed, err := b.client.LRem(ctx, b.keyWaiting+job.Kind, 1, jobID).Result()
+		if err != nil {
+			return false, err
+		}
+		if removed > 0 {
+			b.publish(ctx, b.channelCancel, jobID)
+			return true, b.dismissWaiting(ctx, jobID, "")
+		}
+	}
+
 	if err := b.setStatus(ctx, jobID, model.StatusDISMISSED); err != nil {
 		return false, err
 	}
@@ -1076,7 +1412,7 @@ func (b *RedisBackend) finalizeIfDismissed(ctx context.Context, job *model.Job) 
 	if fresh.Cleanup != nil {
 		return b.PushPartialJob(fresh.Cleanup, false)
 	}
-	return nil
+	return b.onSettled(ctx, job.Id, true)
 }
 
 // DoneJob removes the Job. The finalize-claim key goes with the Job document:

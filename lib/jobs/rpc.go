@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/ldproxy/xtralink/model"
 )
@@ -16,9 +17,9 @@ import (
 // Go arguments.
 //
 // Only what a Runner needs to execute PartialJobs is exposed (s.
-// rpcMethods). Producer and admin calls - PushJob, Cancel - stay with the
-// process that owns the queue, so anyone who can reach the endpoint can
-// work the queue, but not fill or dismiss it.
+// rpcMethods). Producer and admin calls - PushJob, Cancel, ResetRunState -
+// stay with the process that owns the queue, so anyone who can reach the
+// endpoint can work the queue, but not fill or dismiss it.
 
 const (
 	rpcVersion = "2.0"
@@ -108,6 +109,20 @@ var rpcMethods = map[string]rpcMethod{
 			return nil, err
 		}
 		return nil, b.StartJob(id)
+	},
+	"ReleaseStaleSlots": func(b Backend, p []json.RawMessage) (any, error) {
+		var interval time.Duration
+		if err := decodeParams(p, &interval); err != nil {
+			return nil, err
+		}
+		return nil, b.ReleaseStaleSlots(interval)
+	},
+	"GetRunState": func(b Backend, p []json.RawMessage) (any, error) {
+		var kind string
+		if err := decodeParams(p, &kind); err != nil {
+			return nil, err
+		}
+		return b.GetRunState(kind)
 	},
 	"GetJobs": func(b Backend, p []json.RawMessage) (any, error) {
 		return b.GetJobs()

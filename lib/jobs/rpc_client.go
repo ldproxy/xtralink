@@ -68,6 +68,19 @@ func (b *RemoteBackend) Cancel(jobID string) (bool, error) {
 	return cancelled, b.call("Cancel", &cancelled, jobID)
 }
 
+func (b *RemoteBackend) GetRunState(kind string) (*model.RunState, error) {
+	var state *model.RunState
+	return state, b.call("GetRunState", &state, kind)
+}
+
+func (b *RemoteBackend) ResetRunState(kind string) error {
+	return b.call("ResetRunState", nil, kind)
+}
+
+func (b *RemoteBackend) ReleaseStaleSlots(interval time.Duration) error {
+	return b.call("ReleaseStaleSlots", nil, interval)
+}
+
 func (b *RemoteBackend) GetJobs() ([]*model.Job, error) {
 	var jobs []*model.Job
 	return jobs, b.call("GetJobs", &jobs)

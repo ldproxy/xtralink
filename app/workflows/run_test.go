@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -41,6 +42,9 @@ func (f *fakeBackend) Take(partialJobType, executor string) (*model.PartialJob, 
 func (f *fakeBackend) Done(partialJobID string) error                       { return nil }
 func (f *fakeBackend) Error(partialJobID, message string, retry bool) error { return nil }
 func (f *fakeBackend) DoneJob(jobID string) error                           { return nil }
+func (f *fakeBackend) GetRunState(kind string) (*model.RunState, error)     { return nil, nil }
+func (f *fakeBackend) ResetRunState(kind string) error                      { return nil }
+func (f *fakeBackend) ReleaseStaleSlots(time.Duration) error                { return nil }
 func (f *fakeBackend) Cancel(jobID string) (bool, error)                    { return false, nil }
 func (f *fakeBackend) GetJobs() ([]*model.Job, error)                       { return nil, nil }
 func (f *fakeBackend) GetJob(id string) (*model.Job, error)                 { return nil, nil }

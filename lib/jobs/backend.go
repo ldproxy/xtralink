@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"time"
 
 	"github.com/ldproxy/xtralink/model"
 )
@@ -33,6 +34,11 @@ type Backend interface {
 	// its Partials. A Job with setup gets its Partials queued only once that
 	// setup finishes successfully (s. Done), since the setup step is what
 	// prepares them; a failed setup fails the Job without them.
+	//
+	// An exclusive Job is stored ACCEPTED with nothing queued and waits in
+	// its kind's waiting list until it holds the kind's slot; only then is
+	// it started as above. It gives the slot up once it is settled, which
+	// promotes the next waiting Job of its kind (s. OnConflict).
 	PushJob(job *model.Job) error
 	PushJobListen(job *model.Job, onProgress JobListener) error
 	// PushPartialJob enqueues a PartialJob. If untake is true, the partial
@@ -65,7 +71,23 @@ type Backend interface {
 	// Unlike its neighbours this reports a bool as well as an error: whether
 	// the Job was still cancellable has to be decided where the state is,
 	// not in a caller-side pre-read that races other executors.
+	//
+	// An exclusive Job still waiting for its slot never ran, so it is
+	// settled DISMISSED right away.
 	Cancel(jobID string) (bool, error)
+
+	// GetRunState returns what the last successful exclusive Job of kind
+	// carried for the next one (s. Job.CarryOutputs), or nil if none did.
+	// It outlives the Job that wrote it.
+	GetRunState(kind string) (*model.RunState, error)
+	// ResetRunState forgets kind's run state, so its next Job starts
+	// without inputs._previous.
+	ResetRunState(kind string) error
+	// ReleaseStaleSlots frees exclusive slots that a crash left held: by
+	// a promoter's placeholder older than interval, by a Job that is gone,
+	// or by one settled longer than interval ago. Then it promotes every
+	// kind with Jobs waiting. The housekeeping sweep calls it.
+	ReleaseStaleSlots(interval time.Duration) error
 
 	GetJobs() ([]*model.Job, error)
 	GetJob(id string) (*model.Job, error)
