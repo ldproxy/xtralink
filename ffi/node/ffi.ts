@@ -209,6 +209,11 @@ const shapes$: { [ref: string]: Shape$ } = {
       }
     }
   },
+  "Config/RunState": {
+    "fields": {
+      "finishedAt": "bigint"
+    }
+  },
   "Config/JobList": {
     "fields": {
       "jobs": {

@@ -3,19 +3,22 @@
 package model
 
 type JobConfiguration struct {
-	Kind        string             `json:"kind"`
-	Priority    int                `json:"priority"`
-	Label       string             `json:"label"`
-	Description string             `json:"description"`
-	Inputs      map[string]any     `json:"inputs"`
-	Context     map[string]any     `json:"context"`
-	Progress    JobProgress        `json:"progress"`
-	Setup       bool               `json:"setup"`
-	Cleanup     bool               `json:"cleanup"`
-	Partials    []string           `json:"partials"`
-	Sequential  bool               `json:"sequential"`
-	FollowUps   []JobConfiguration `json:"followUps"`
-	TtlSeconds  *int               `json:"ttlSeconds"`
+	Kind         string             `json:"kind"`
+	Priority     int                `json:"priority"`
+	Label        string             `json:"label"`
+	Description  string             `json:"description"`
+	Inputs       map[string]any     `json:"inputs"`
+	Context      map[string]any     `json:"context"`
+	Progress     JobProgress        `json:"progress"`
+	Setup        bool               `json:"setup"`
+	Cleanup      bool               `json:"cleanup"`
+	Partials     []string           `json:"partials"`
+	Sequential   bool               `json:"sequential"`
+	FollowUps    []JobConfiguration `json:"followUps"`
+	TtlSeconds   *int               `json:"ttlSeconds"`
+	Exclusive    *bool              `json:"exclusive"`
+	OnConflict   *OnConflict        `json:"onConflict"`
+	CarryOutputs *[]string          `json:"carryOutputs"`
 }
 
 func NewJobConfiguration(
@@ -32,21 +35,27 @@ func NewJobConfiguration(
 	sequential bool,
 	followUps []JobConfiguration,
 	ttlSeconds *int,
+	exclusive *bool,
+	onConflict *OnConflict,
+	carryOutputs *[]string,
 ) *JobConfiguration {
 
 	return &JobConfiguration{
-		Kind:        kind,
-		Priority:    priority,
-		Label:       label,
-		Description: description,
-		Inputs:      inputs,
-		Context:     context,
-		Progress:    progress,
-		Setup:       setup,
-		Cleanup:     cleanup,
-		Partials:    partials,
-		Sequential:  sequential,
-		FollowUps:   followUps,
-		TtlSeconds:  ttlSeconds,
+		Kind:         kind,
+		Priority:     priority,
+		Label:        label,
+		Description:  description,
+		Inputs:       inputs,
+		Context:      context,
+		Progress:     progress,
+		Setup:        setup,
+		Cleanup:      cleanup,
+		Partials:     partials,
+		Sequential:   sequential,
+		FollowUps:    followUps,
+		TtlSeconds:   ttlSeconds,
+		Exclusive:    exclusive,
+		OnConflict:   onConflict,
+		CarryOutputs: carryOutputs,
 	}
 }

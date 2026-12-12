@@ -15,7 +15,10 @@ public record JobConfiguration(
     java.util.List<String> partials,
     Boolean sequential,
     java.util.List<JobConfiguration> followUps,
-    java.util.Optional<Integer> ttlSeconds
+    java.util.Optional<Integer> ttlSeconds,
+    java.util.Optional<Boolean> exclusive,
+    java.util.Optional<Identifiers.OnConflict> onConflict,
+    java.util.Optional<java.util.List<String>> carryOutputs
   ) {
 
 public JobConfiguration(
@@ -31,7 +34,10 @@ public JobConfiguration(
   java.util.List<String> partials,
   Boolean sequential,
   java.util.List<JobConfiguration> followUps,
-  java.util.Optional<Integer> ttlSeconds
+  java.util.Optional<Integer> ttlSeconds,
+  java.util.Optional<Boolean> exclusive,
+  java.util.Optional<Identifiers.OnConflict> onConflict,
+  java.util.Optional<java.util.List<String>> carryOutputs
 ) {
   this.kind = kind;
   this.priority = priority;
@@ -46,6 +52,9 @@ public JobConfiguration(
   this.sequential = sequential;
   this.followUps = followUps;
   this.ttlSeconds = ttlSeconds;
+  this.exclusive = exclusive;
+  this.onConflict = onConflict;
+  this.carryOutputs = carryOutputs;
 }
   
 }

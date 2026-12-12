@@ -241,6 +241,24 @@ func MarshalPartialJobConfiguration(value PartialJobConfiguration) []byte {
 	return data
 }
 
+// UnmarshalRunState decodes a RunState from its JSON representation.
+func UnmarshalRunState(data []byte) (RunState, error) {
+	var value RunState
+	err := json.Unmarshal(data, &value)
+	return value, err
+}
+
+// MarshalRunState encodes a RunState as JSON. It panics rather than returning an error:
+// every field of a generated type is JSON-representable by construction, so a failure
+// here is a bug in genffi and not a condition a caller can act on.
+func MarshalRunState(value RunState) []byte {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic(fmt.Sprintf("marshaling RunState: %v", err))
+	}
+	return data
+}
+
 // UnmarshalJobResult decodes a JobResult from its JSON representation.
 func UnmarshalJobResult(data []byte) (JobResult, error) {
 	var value JobResult

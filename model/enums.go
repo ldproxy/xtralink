@@ -34,3 +34,11 @@ const (
 	QueueLOCAL Queue = "LOCAL"
 	QueueREDIS Queue = "REDIS"
 )
+
+type OnConflict string
+
+const (
+	OnConflictqueue       OnConflict = "queue"
+	OnConflictskipNew     OnConflict = "skipNew"
+	OnConflictskipWaiting OnConflict = "skipWaiting"
+)

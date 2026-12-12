@@ -23,7 +23,10 @@ public record Job(
     java.util.List<String> partials,
     java.util.List<Job> followUps,
     java.util.Optional<JobSequence> sequence,
-    java.util.Optional<Integer> ttlSeconds
+    java.util.Optional<Integer> ttlSeconds,
+    java.util.Optional<Boolean> exclusive,
+    java.util.Optional<Identifiers.OnConflict> onConflict,
+    java.util.Optional<java.util.List<String>> carryOutputs
   ) implements BaseJob {
 
 public Job(
@@ -47,7 +50,10 @@ public Job(
   java.util.List<String> partials,
   java.util.List<Job> followUps,
   java.util.Optional<JobSequence> sequence,
-  java.util.Optional<Integer> ttlSeconds
+  java.util.Optional<Integer> ttlSeconds,
+  java.util.Optional<Boolean> exclusive,
+  java.util.Optional<Identifiers.OnConflict> onConflict,
+  java.util.Optional<java.util.List<String>> carryOutputs
 ) {
   this.id = id;
   this.kind = kind;
@@ -70,6 +76,9 @@ public Job(
   this.followUps = followUps;
   this.sequence = sequence;
   this.ttlSeconds = ttlSeconds;
+  this.exclusive = exclusive;
+  this.onConflict = onConflict;
+  this.carryOutputs = carryOutputs;
 }
   
 }

@@ -64,6 +64,12 @@ export namespace GenModel {
       LOCAL = "LOCAL",
       REDIS = "REDIS",
     }
+
+    export enum OnConflict {
+      QUEUE = "queue",
+      SKIP_NEW = "skipNew",
+      SKIP_WAITING = "skipWaiting",
+    }
   }
 
   export namespace Config {
@@ -186,6 +192,22 @@ export namespace GenModel {
        * @optional
        */
       ttlSeconds: number;
+      /**
+       * At most one Job of this kind is active at a time, per cluster.
+       * @optional
+       */
+      exclusive: boolean;
+      /**
+       * Which waiting Job of an exclusive kind runs next. Unset means queue.
+       * @optional
+       */
+      onConflict: Enums.OnConflict;
+      /**
+       * Output keys handed to the next Job of this kind as inputs._previous.
+       * Requires exclusive.
+       * @optional
+       */
+      carryOutputs: string[];
     };
 
     export type JobConfiguration = {
@@ -207,6 +229,22 @@ export namespace GenModel {
        * @optional
        */
       ttlSeconds: number;
+      /**
+       * At most one Job of this kind is active at a time, per cluster.
+       * @optional
+       */
+      exclusive: boolean;
+      /**
+       * Which waiting Job of an exclusive kind runs next. Unset means queue.
+       * @optional
+       */
+      onConflict: Enums.OnConflict;
+      /**
+       * Output keys handed to the next Job of this kind as inputs._previous.
+       * Requires exclusive.
+       * @optional
+       */
+      carryOutputs: string[];
     };
 
     export type PartialJobConfiguration = {
@@ -222,6 +260,12 @@ export namespace GenModel {
        */
       sequence: number;
       context: { [key: string]: any };
+    };
+
+    export type RunState = {
+      jobId: string;
+      finishedAt: bigint;
+      outputs: { [key: string]: any };
     };
 
     export type JobResult = {

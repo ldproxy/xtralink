@@ -4,16 +4,19 @@ package model
 
 type Job struct {
 	BaseJob
-	Label       string         `json:"label"`
-	Description string         `json:"description"`
-	Inputs      map[string]any `json:"inputs"`
-	Outputs     map[string]any `json:"outputs"`
-	Setup       *PartialJob    `json:"setup"`
-	Cleanup     *PartialJob    `json:"cleanup"`
-	Partials    []string       `json:"partials"`
-	FollowUps   []Job          `json:"followUps"`
-	Sequence    *JobSequence   `json:"sequence"`
-	TtlSeconds  *int           `json:"ttlSeconds"`
+	Label        string         `json:"label"`
+	Description  string         `json:"description"`
+	Inputs       map[string]any `json:"inputs"`
+	Outputs      map[string]any `json:"outputs"`
+	Setup        *PartialJob    `json:"setup"`
+	Cleanup      *PartialJob    `json:"cleanup"`
+	Partials     []string       `json:"partials"`
+	FollowUps    []Job          `json:"followUps"`
+	Sequence     *JobSequence   `json:"sequence"`
+	TtlSeconds   *int           `json:"ttlSeconds"`
+	Exclusive    *bool          `json:"exclusive"`
+	OnConflict   *OnConflict    `json:"onConflict"`
+	CarryOutputs *[]string      `json:"carryOutputs"`
 }
 
 func NewJob(
@@ -38,6 +41,9 @@ func NewJob(
 	followUps []Job,
 	sequence *JobSequence,
 	ttlSeconds *int,
+	exclusive *bool,
+	onConflict *OnConflict,
+	carryOutputs *[]string,
 ) *Job {
 
 	return &Job{
@@ -54,15 +60,18 @@ func NewJob(
 			Errors:     errors,
 			Context:    context,
 		},
-		Label:       label,
-		Description: description,
-		Inputs:      inputs,
-		Outputs:     outputs,
-		Setup:       setup,
-		Cleanup:     cleanup,
-		Partials:    partials,
-		FollowUps:   followUps,
-		Sequence:    sequence,
-		TtlSeconds:  ttlSeconds,
+		Label:        label,
+		Description:  description,
+		Inputs:       inputs,
+		Outputs:      outputs,
+		Setup:        setup,
+		Cleanup:      cleanup,
+		Partials:     partials,
+		FollowUps:    followUps,
+		Sequence:     sequence,
+		TtlSeconds:   ttlSeconds,
+		Exclusive:    exclusive,
+		OnConflict:   onConflict,
+		CarryOutputs: carryOutputs,
 	}
 }
