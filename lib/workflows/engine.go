@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -30,6 +32,8 @@ func Run(workflow Workflow, registry *Registry, vars map[string]any, logger zero
 // template expression against the workflow's own final outputs once it
 // finishes - Run's plain error-only result can't answer that.
 func RunWithResults(workflow Workflow, registry *Registry, vars map[string]any, logger zerolog.Logger) ([]map[string]any, error) {
+	vars = cloneTopLevel(vars)
+	vars["env"] = EnvVars()
 	seeded := cloneTopLevel(vars)
 	if _, ok := seeded["outputs"]; !ok {
 		seeded["outputs"] = map[string]any{}
@@ -120,6 +124,18 @@ func ErrorVars(runErr error) map[string]any {
 		vars["action"] = stepErr.Action
 	}
 	return vars
+}
+
+// EnvVars builds the ${env} namespace: the environment of the process that
+// runs the workflow, which for a job is the processor, never the pusher.
+func EnvVars() map[string]any {
+	env := map[string]any{}
+	for _, entry := range os.Environ() {
+		if name, value, ok := strings.Cut(entry, "="); ok {
+			env[name] = value
+		}
+	}
+	return env
 }
 
 // runner holds what stays the same for the whole run, so the recursive

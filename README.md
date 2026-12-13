@@ -124,7 +124,10 @@ A variable that is not set is an error when the configuration is loaded, naming 
 and the key. `$$` stands for a literal `$`.
 
 The `workflows` and `jobs` sections are the exception: they use `${...}` for their own
-templates, which are resolved when a workflow runs.
+templates, which are resolved when a workflow runs. There, `${env.VAR}` reads the environment
+of the process running the workflow (for a job, the processor, not the pusher). An unset
+variable is an error, unless it has a default (`${env.VAR ?? 'fallback'}`) or is used as a
+condition, where it counts as false.
 
 If a `.env` file exists in the working directory, `xtralink` loads it automatically,
 so variables can be defined there without shell `export` commands.

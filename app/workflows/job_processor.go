@@ -103,11 +103,12 @@ func resolveImplicitParams(wf *workflows.Workflow, job *model.Job) (map[string]a
 }
 
 // resolveExplicitParams resolves Def.Parameters as workflow-style
-// ${...} template expressions against packages/parent (s. parentVars).
+// ${...} template expressions against packages/parent/env (s. parentVars).
 func resolveExplicitParams(appCtx *app.AppContext, def *app.JobDefinition, wf *workflows.Workflow, job *model.Job) (map[string]any, error) {
 	resolveVars := map[string]any{
 		"packages": packageVars(appCtx.Settings.Packages),
 		"parent":   parentVars(job),
+		"env":      workflows.EnvVars(),
 	}
 	resolved, err := workflows.ResolveValue(map[string]any(def.Parameters), resolveVars)
 	if err != nil {

@@ -363,6 +363,89 @@ jobs:
 	}
 }
 
+func TestWorkflowJobProcessor_ExplicitParamsCanReadTheEnvironment(t *testing.T) {
+	t.Setenv("XTRALINK_TEST_STAGE", "prod")
+	config := `
+settings:
+  targetDir: ` + t.TempDir() + `
+packages:
+  - id: foo
+    type: FS
+    url: ` + t.TempDir() + `
+
+workflows:
+  - id: echoes-the-job
+    parameters:
+      - name: job
+        type: string
+        required: true
+    steps:
+      - id: only
+        action: pkg:pull
+        pkg: foo
+
+jobs:
+  - kind: step-a
+    workflow: echoes-the-job
+    parameters:
+      job: ${env.XTRALINK_TEST_STAGE}
+    outputs:
+      seen: ${parameters.job}
+`
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+	settings, err := app.LoadSettings(configPath)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+
+	backend := jobs.NewMemoryBackend()
+	appCtx := &app.AppContext{
+		Logger:   zerolog.Nop(),
+		Settings: settings,
+		Drivers:  drivers.NewFactory(),
+		Jobs:     backend,
+		Locks:    lock.NoopLocker{},
+	}
+
+	job := jobs.NewJob("job-42", "pipeline", 1000, "", nil)
+	if err := backend.PushJob(job); err != nil {
+		t.Fatalf("PushJob: %v", err)
+	}
+	partialJob := jobs.NewPartialJob("partial-1", "step-a", 1000, job.Id)
+	partialJob.Progress.Total = 1
+	if err := backend.InitJob(job.Id, 1, nil); err != nil {
+		t.Fatalf("InitJob: %v", err)
+	}
+	if err := backend.PushPartialJob(partialJob, false); err != nil {
+		t.Fatalf("PushPartialJob: %v", err)
+	}
+
+	processor, err := WorkflowJobProcessor(appCtx, "step-a")
+	if err != nil {
+		t.Fatalf("WorkflowJobProcessor: %v", err)
+	}
+	taken, err := backend.Take("step-a", "test")
+	if err != nil || taken == nil {
+		t.Fatalf("Take: %v, %+v", err, taken)
+	}
+
+	if result := processor.Process(taken, job, backend); !result.IsSuccess() {
+		t.Fatalf("Process: %+v", result)
+	}
+
+	stored, err := backend.GetJob(job.Id)
+	if err != nil || stored == nil {
+		t.Fatalf("GetJob: %v, %+v", err, stored)
+	}
+	outs := outputValues(stored.Outputs)
+	if outs["seen"] != "prod" {
+		t.Errorf("Outputs[seen] = %+v, want prod (relayed via ${env.XTRALINK_TEST_STAGE} -> params.job)", outs["seen"])
+	}
+}
+
 // An explicit parameter mapping stops the Job's Inputs being auto-filled by
 // name, so ${parent.inputs...} is how it picks out the ones it wants.
 func TestWorkflowJobProcessor_ExplicitParamsCanPickOutJobInputs(t *testing.T) {
