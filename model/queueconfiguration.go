@@ -13,6 +13,7 @@ type QueueConfiguration struct {
 	RedisPassword    *string   `json:"redisPassword"`
 	RedisDb          int       `json:"redisDb"`
 	RedisTls         *RedisTls `json:"redisTls"`
+	RpcUrl           *string   `json:"rpcUrl"`
 }
 
 func NewQueueConfiguration(
@@ -26,6 +27,7 @@ func NewQueueConfiguration(
 	redisPassword *string,
 	redisDb *int,
 	redisTls *RedisTls,
+	rpcUrl *string,
 ) *QueueConfiguration {
 	if redisClusterMode == nil {
 		redisClusterMode = ptr[bool](false)
@@ -45,5 +47,6 @@ func NewQueueConfiguration(
 		RedisPassword:    redisPassword,
 		RedisDb:          *redisDb,
 		RedisTls:         redisTls,
+		RpcUrl:           rpcUrl,
 	}
 }

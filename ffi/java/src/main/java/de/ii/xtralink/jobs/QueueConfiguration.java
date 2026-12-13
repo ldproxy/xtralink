@@ -12,7 +12,8 @@ public record QueueConfiguration(
     java.util.Optional<String> redisUser,
     java.util.Optional<String> redisPassword,
     Integer redisDb,
-    java.util.Optional<RedisTls> redisTls
+    java.util.Optional<RedisTls> redisTls,
+    java.util.Optional<String> rpcUrl
   ) {
 
 public QueueConfiguration(
@@ -25,7 +26,8 @@ public QueueConfiguration(
   java.util.Optional<String> redisUser,
   java.util.Optional<String> redisPassword,
   Integer redisDb,
-  java.util.Optional<RedisTls> redisTls
+  java.util.Optional<RedisTls> redisTls,
+  java.util.Optional<String> rpcUrl
 ) {
   this.concurrency = concurrency;
   this.executor = executor;
@@ -37,6 +39,7 @@ public QueueConfiguration(
   this.redisPassword = redisPassword;
   this.redisDb = java.util.Objects.requireNonNullElse(redisDb,0);
   this.redisTls = redisTls;
+  this.rpcUrl = rpcUrl;
 }
   
 }

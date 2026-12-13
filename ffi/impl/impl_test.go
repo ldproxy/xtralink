@@ -2,6 +2,7 @@ package impl
 
 import (
 	"context"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -517,5 +518,49 @@ func TestStart_RefusesABrokenRedisConfig(t *testing.T) {
 				t.Fatal("Start passed")
 			}
 		})
+	}
+}
+
+func TestStart_RefusesRpcWithoutUrl(t *testing.T) {
+	if err := NewJobQueue().Start(model.QueueConfiguration{Queue: model.QueueRPC}); err == nil {
+		t.Fatal("Start passed")
+	}
+}
+
+type processorFunc func(model.PartialJob, model.Job) (model.JobResult, error)
+
+func (f processorFunc) Process(partialJob model.PartialJob, job model.Job) (model.JobResult, error) {
+	return f(partialJob, job)
+}
+
+func TestJobQueue_RpcProcessesPartialJobOfRemoteQueue(t *testing.T) {
+	server := newTestJobQueue()
+	endpoint := httptest.NewServer(&jobs.RPCHandler{Backend: server.backend})
+	defer endpoint.Close()
+	jobID := pushJob(t, server)
+
+	client := NewJobQueue()
+	if err := client.Register(testPartialJobKind, 1, processorFunc(func(partialJob model.PartialJob, _ model.Job) (model.JobResult, error) {
+		client.UpdatePartial(partialJob.Id, 1)
+		return model.JobResult{Status: model.ResultSUCCESS}, nil
+	})); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	url := endpoint.URL
+	if err := client.Start(model.QueueConfiguration{Queue: model.QueueRPC, RpcUrl: &url, Concurrency: 1, Executor: "rpc-test"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer client.Stop()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if job, ok := server.Get(jobID); ok && job.Status == model.StatusSUCCESSFUL {
+			return
+		}
+		if time.Now().After(deadline) {
+			job, _ := server.Get(jobID)
+			t.Fatalf("Job not processed over RPC: %+v", job)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

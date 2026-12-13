@@ -63,6 +63,7 @@ export namespace GenModel {
     export enum Queue {
       LOCAL = "LOCAL",
       REDIS = "REDIS",
+      RPC = "RPC",
     }
 
     export enum OnConflict {
@@ -133,6 +134,11 @@ export namespace GenModel {
        * @optional
        */
       redisTls?: RedisTls;
+      /**
+       * JSON-RPC endpoint of a remote queue, required for queue RPC (s. lib/jobs/rpc.go).
+       * @optional
+       */
+      rpcUrl?: string;
     };
     export type RedisTls = {
       /** PEM file the server certificate is verified against, instead of the system roots. @optional */

@@ -33,6 +33,7 @@ type Queue string
 const (
 	QueueLOCAL Queue = "LOCAL"
 	QueueREDIS Queue = "REDIS"
+	QueueRPC   Queue = "RPC"
 )
 
 type OnConflict string

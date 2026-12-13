@@ -74,9 +74,11 @@ func (s *JobQueue) Start(cfg model.QueueConfiguration) (err error) {
 }
 
 // backendFor builds the backend for a Start. A memory backend from an
-// earlier Start is kept, because it holds the queue itself; a Redis backend
-// was closed by Stop and keeps nothing worth reusing, since its state lives
-// in Redis.
+// earlier Start is kept, because it holds the queue itself; a Redis or RPC
+// backend keeps nothing worth reusing, since the queue lives elsewhere.
+//
+// An unreachable RPC endpoint does not fail Start: the runner reports failed
+// takes and keeps polling, so executors may start before the queue does.
 func (s *JobQueue) backendFor(cfg model.QueueConfiguration) (jobs.Backend, error) {
 	if cfg.Queue == model.QueueREDIS {
 		redisConfig, err := redisConfigOf(cfg)
@@ -84,6 +86,13 @@ func (s *JobQueue) backendFor(cfg model.QueueConfiguration) (jobs.Backend, error
 			return nil, err
 		}
 		return jobs.NewRedisBackend(redisConfig.NewClient(), deref(cfg.Cluster)), nil
+	}
+	if cfg.Queue == model.QueueRPC {
+		url := deref(cfg.RpcUrl)
+		if url == "" {
+			return nil, fmt.Errorf("queue RPC needs rpcUrl")
+		}
+		return jobs.NewRemoteBackend(url), nil
 	}
 	if memory, ok := s.backend.(*jobs.MemoryBackend); ok {
 		return memory, nil
