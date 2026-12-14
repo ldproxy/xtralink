@@ -48,12 +48,13 @@ type JobDefinition struct {
 	// reclaimed. Unset means lib/jobs.DefaultOrphanTimeout, a negative
 	// duration ("-1s") never reclaims.
 	OrphanTimeout time.Duration `yaml:"orphanTimeout,omitempty"`
-	// Exclusive, OnConflict and CarryOutputs are applied to a Job of this
-	// kind whose push leaves them unset (s. model.JobConfiguration), so
-	// every Job of the kind agrees on them.
+	// Exclusive, OnConflict, CarryOutputs and ExclusiveKey are applied to a
+	// Job of this kind whose push leaves them unset (s.
+	// model.JobConfiguration), so every Job of the kind agrees on them.
 	Exclusive    *bool             `yaml:"exclusive,omitempty"`
 	OnConflict   *model.OnConflict `yaml:"onConflict,omitempty"`
 	CarryOutputs []string          `yaml:"carryOutputs,omitempty"`
+	ExclusiveKey string            `yaml:"exclusiveKey,omitempty"`
 }
 
 // GetJobDefinition finds the JobDefinition for kind - the PartialJob.Kind a
@@ -97,17 +98,50 @@ func validateJobDefinitions(settings *Settings) error {
 		if err := workflows.CheckTemplates(map[string]any(def.Outputs)); err != nil {
 			return fmt.Errorf("jobs[%d] (%s): outputs: %w", i, def.Kind, err)
 		}
-		if len(def.CarryOutputs) > 0 && (def.Exclusive == nil || !*def.Exclusive) {
-			return fmt.Errorf("jobs[%d] (%s): carryOutputs requires exclusive", i, def.Kind)
-		}
-		if def.OnConflict != nil {
-			switch *def.OnConflict {
-			case model.OnConflictqueue, model.OnConflictskipNew, model.OnConflictskipWaiting:
-			default:
-				return fmt.Errorf("jobs[%d] (%s): unknown onConflict %q", i, def.Kind, *def.OnConflict)
-			}
+		if err := validateExclusiveFields(def); err != nil {
+			return fmt.Errorf("jobs[%d] (%s): %w", i, def.Kind, err)
 		}
 	}
 
+	return nil
+}
+
+// validateExclusiveFields applies lib/jobs.ValidateJob's rules for the
+// exclusive fields at config load, where a mistake is still the author's
+// to fix.
+func validateExclusiveFields(def JobDefinition) error {
+	exclusive := def.Exclusive != nil && *def.Exclusive
+	if len(def.CarryOutputs) > 0 && !exclusive {
+		return fmt.Errorf("carryOutputs requires exclusive")
+	}
+	onConflict := model.OnConflictqueue
+	if def.OnConflict != nil {
+		onConflict = *def.OnConflict
+	}
+	switch onConflict {
+	case model.OnConflictqueue, model.OnConflictskipNew, model.OnConflictskipWaiting:
+	case model.OnConflictfail:
+		if !exclusive {
+			return fmt.Errorf("onConflict fail requires exclusive")
+		}
+	default:
+		return fmt.Errorf("unknown onConflict %q", onConflict)
+	}
+
+	if def.ExclusiveKey == "" {
+		return nil
+	}
+	if !exclusive {
+		return fmt.Errorf("exclusiveKey requires exclusive")
+	}
+	if len(def.CarryOutputs) > 0 {
+		return fmt.Errorf("exclusiveKey and carryOutputs exclude each other")
+	}
+	if onConflict != model.OnConflictqueue && onConflict != model.OnConflictfail {
+		return fmt.Errorf("exclusiveKey requires onConflict queue or fail, not %s", onConflict)
+	}
+	if err := workflows.CheckTemplates(def.ExclusiveKey); err != nil {
+		return fmt.Errorf("exclusiveKey: %w", err)
+	}
 	return nil
 }

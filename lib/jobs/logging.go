@@ -87,6 +87,6 @@ func logJobPromoted(logger zerolog.Logger, job *model.Job, superseded int) {
 		Bool("previous", job.Inputs[previousInput] != nil).Msg("exclusive job promoted")
 }
 
-func logStaleSlotReleased(logger zerolog.Logger, kind, holder string) {
-	logger.Debug().Str("kind", kind).Str("holder", holder).Msg("stale exclusive slot released")
+func logStaleSlotReleased(logger zerolog.Logger, slot, holder string) {
+	logger.Debug().Str("slot", slot).Str("holder", holder).Msg("stale exclusive slot released")
 }

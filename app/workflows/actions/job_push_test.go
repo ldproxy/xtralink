@@ -285,6 +285,30 @@ func TestJobPushAction_CarriesEveryJobField(t *testing.T) {
 	}
 }
 
+func TestJobPushAction_CarriesExclusiveKey(t *testing.T) {
+	appCtx, backend := jobDefinitionsAppCtx(nbaPipelineDefs())
+
+	action := &JobPushAction{AppCtx: appCtx}
+	if _, err := action.Run(&workflows.StepContext{Params: map[string]any{
+		"kind":         "nba-apply",
+		"inputs":       map[string]any{"id": "42"},
+		"exclusive":    true,
+		"exclusiveKey": "nba-42",
+		"onConflict":   "fail",
+	}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	jobsList, err := backend.GetJobs()
+	if err != nil || len(jobsList) != 1 {
+		t.Fatalf("GetJobs: %v, %+v", err, jobsList)
+	}
+	job := jobsList[0]
+	if job.ExclusiveKey == nil || *job.ExclusiveKey != "nba-42" || job.OnConflict == nil || *job.OnConflict != model.OnConflictfail {
+		t.Errorf("ExclusiveKey/OnConflict = %v/%v, want nba-42/fail", job.ExclusiveKey, job.OnConflict)
+	}
+}
+
 func TestJobPushAction_InputsMustBeAMap(t *testing.T) {
 	targetDir := t.TempDir()
 	appCtx, _ := newTestAppContext(t, targetDir)

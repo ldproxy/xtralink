@@ -305,6 +305,17 @@ func TestPush_WithoutDefinitionsGetsTheRegisteredDefaults(t *testing.T) {
 	}
 }
 
+func TestKindDefaults_CarriesTheExclusiveKeyTemplate(t *testing.T) {
+	exclusive := true
+	settings := &app.Settings{JobDefinitions: []app.JobDefinition{
+		{Kind: "nba-change", Workflow: "change", Exclusive: &exclusive, ExclusiveKey: "nba-${inputs.id}"},
+	}}
+	got := KindDefaults(settings, "nba-change")
+	if got.ExclusiveKey == nil || *got.ExclusiveKey != "nba-${inputs.id}" {
+		t.Errorf("ExclusiveKey = %v, want the definition's template", got.ExclusiveKey)
+	}
+}
+
 func TestKindDefaults_OfAKindWithoutDefinitionIsNil(t *testing.T) {
 	if got := KindDefaults(&app.Settings{}, "unknown"); got != nil {
 		t.Errorf("KindDefaults = %+v, want nil", got)

@@ -18,6 +18,7 @@ type KindDefaults struct {
 	Exclusive    *bool             `json:"exclusive"`
 	OnConflict   *model.OnConflict `json:"onConflict"`
 	CarryOutputs *[]string         `json:"carryOutputs"`
+	ExclusiveKey *string           `json:"exclusiveKey"`
 }
 
 type kindGetter func(kind string) (*KindDefaults, error)
@@ -53,6 +54,10 @@ func applyKindDefaults(job *model.Job, getKind kindGetter, withPartials bool) er
 			carryOutputs := slices.Clone(*defaults.CarryOutputs)
 			job.CarryOutputs = &carryOutputs
 		}
+		if job.ExclusiveKey == nil && defaults.ExclusiveKey != nil {
+			exclusiveKey := *defaults.ExclusiveKey
+			job.ExclusiveKey = &exclusiveKey
+		}
 		if withPartials && len(job.Partials) == 0 {
 			job.Partials = slices.Clone(defaults.Partials)
 		}
@@ -67,12 +72,16 @@ func applyKindDefaults(job *model.Job, getKind kindGetter, withPartials bool) er
 
 // prepareJob is the part of PushJob both backends share: the registry fills
 // the Job, then the result is validated, so a registered exclusive kind can
-// carry outputs the pusher never mentioned.
+// carry outputs the pusher never mentioned, and its exclusive key is
+// resolved, so every pusher arrives at the same slot.
 func prepareJob(logger zerolog.Logger, job *model.Job, getKind kindGetter, asFollowUp bool) error {
 	if err := applyKindDefaults(job, getKind, !asFollowUp); err != nil {
 		return err
 	}
 	if err := ValidateJob(job); err != nil {
+		return err
+	}
+	if err := resolveExclusiveKey(job); err != nil {
 		return err
 	}
 	warnIfNothingRuns(logger, job)

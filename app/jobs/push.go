@@ -74,6 +74,10 @@ func KindDefaults(settings *app.Settings, kind string) *jobs.KindDefaults {
 		carryOutputs := slices.Clone(def.CarryOutputs)
 		defaults.CarryOutputs = &carryOutputs
 	}
+	if def.ExclusiveKey != "" {
+		exclusiveKey := def.ExclusiveKey
+		defaults.ExclusiveKey = &exclusiveKey
+	}
 	return defaults
 }
 

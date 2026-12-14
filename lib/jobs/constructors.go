@@ -92,6 +92,7 @@ func NewJobFromConfiguration(cfg model.JobConfiguration) model.Job {
 	job.Exclusive = cfg.Exclusive
 	job.OnConflict = cfg.OnConflict
 	job.CarryOutputs = cfg.CarryOutputs
+	job.ExclusiveKey = cfg.ExclusiveKey
 
 	if cfg.Sequential {
 		job.Sequence = &model.JobSequence{Current: 0, Remaining: 0}

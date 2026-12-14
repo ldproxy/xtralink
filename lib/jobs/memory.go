@@ -50,9 +50,10 @@ type MemoryBackend struct {
 	taken  map[string]bool
 	failed []string
 
-	// slots[kind] holds the id of the exclusive Job of that kind that is
-	// active, waiting[kind] the ids of those waiting for it, oldest first,
-	// and runStates[kind] what its last successful run carried.
+	// slots[slot] holds the id of the exclusive Job that holds that slot
+	// (s. slotOf), waiting[slot] the ids of those waiting for it, oldest
+	// first, and runStates[kind] what the last successful run of a kind
+	// carried.
 	slots     map[string]string
 	waiting   map[string][]string
 	runStates map[string]*model.RunState
@@ -143,18 +144,50 @@ func (b *MemoryBackend) PushJobListen(job *model.Job, onProgress JobListener) er
 }
 
 func (b *MemoryBackend) pushJobLocked(job *model.Job, onProgress JobListener) error {
+	if onConflictOf(job) == model.OnConflictfail {
+		return b.pushOrRejectLocked(job, onProgress)
+	}
+	stored := b.storeLocked(job, onProgress)
+	if isExclusive(stored) {
+		slot := slotOf(stored)
+		b.waiting[slot] = append(b.waiting[slot], stored.Id)
+		return b.promoteLocked(slot)
+	}
+	return b.startLocked(stored)
+}
+
+func (b *MemoryBackend) storeLocked(job *model.Job, onProgress JobListener) *model.Job {
 	stored := cloneJob(job)
 	b.jobs[job.Id] = stored
 	b.listeners[job.Id] = onProgress
 
 	onProgress.OnProgress(*cloneJob(job))
 	logJobPushed(b.Logger, job)
+	return stored
+}
 
-	if isExclusive(stored) {
-		b.waiting[stored.Kind] = append(b.waiting[stored.Kind], stored.Id)
-		return b.promoteLocked(stored.Kind)
+// pushOrRejectLocked mirrors RedisBackend.pushOrReject.
+func (b *MemoryBackend) pushOrRejectLocked(job *model.Job, onProgress JobListener) error {
+	slot := slotOf(job)
+	if holder, held := b.slots[slot]; held {
+		b.pushRejectedLocked(job, heldError(job, holder), onProgress)
+		return nil
 	}
+	if len(b.waiting[slot]) > 0 {
+		b.pushRejectedLocked(job, waitingJobsError(job), onProgress)
+		return b.promoteLocked(slot)
+	}
+
+	stored := b.storeLocked(job, onProgress)
+	b.slots[slot] = stored.Id
+	logJobPromoted(b.Logger, stored, 0)
 	return b.startLocked(stored)
+}
+
+func (b *MemoryBackend) pushRejectedLocked(job *model.Job, reason string, onProgress JobListener) {
+	reject(job, reason)
+	b.storeLocked(job, onProgress)
+	logJobFinished(b.Logger, job, "exclusive job rejected")
 }
 
 // startLocked queues what job runs first (s. Backend.PushJob). job must be
@@ -169,18 +202,18 @@ func (b *MemoryBackend) startLocked(job *model.Job) error {
 // promoteLocked mirrors RedisBackend.promote. The mutex does what the
 // placeholder does there: nobody can push or cancel between choosing a
 // waiting Job and handing it the slot.
-func (b *MemoryBackend) promoteLocked(kind string) error {
-	if _, held := b.slots[kind]; held {
+func (b *MemoryBackend) promoteLocked(slot string) error {
+	if _, held := b.slots[slot]; held {
 		return nil
 	}
-	waiting := slices.DeleteFunc(b.waiting[kind], func(id string) bool { return b.jobs[id] == nil })
+	waiting := slices.DeleteFunc(b.waiting[slot], func(id string) bool { return b.jobs[id] == nil })
 	if len(waiting) == 0 {
-		delete(b.waiting, kind)
+		delete(b.waiting, slot)
 		return nil
 	}
 
 	chosen, superseded := chooseWaiting(onConflictOf(b.jobs[waiting[len(waiting)-1]]), waiting)
-	b.waiting[kind] = slices.DeleteFunc(waiting, func(id string) bool {
+	b.waiting[slot] = slices.DeleteFunc(waiting, func(id string) bool {
 		return id == chosen || slices.Contains(superseded, id)
 	})
 	for _, id := range superseded {
@@ -188,8 +221,8 @@ func (b *MemoryBackend) promoteLocked(kind string) error {
 	}
 
 	job := b.jobs[chosen]
-	b.slots[kind] = chosen
-	if state := b.runStates[kind]; state != nil && len(carriedOutputKeys(job)) > 0 {
+	b.slots[slot] = chosen
+	if state := b.runStates[job.Kind]; state != nil && len(carriedOutputKeys(job)) > 0 {
 		job.Inputs = withPrevious(job.Inputs, cloneRunState(state))
 	}
 	logJobPromoted(b.Logger, job, len(superseded))
@@ -224,9 +257,9 @@ func (b *MemoryBackend) onSettledLocked(job *model.Job, followUps bool) error {
 		if job.GetStatus() == model.StatusSUCCESSFUL && len(carriedOutputKeys(job)) > 0 {
 			b.runStates[job.Kind] = cloneRunState(newRunState(job))
 		}
-		if b.slots[job.Kind] == job.Id {
-			delete(b.slots, job.Kind)
-			if err := b.promoteLocked(job.Kind); err != nil {
+		if slot := slotOf(job); b.slots[slot] == job.Id {
+			delete(b.slots, slot)
+			if err := b.promoteLocked(slot); err != nil {
 				return err
 			}
 		}
@@ -748,15 +781,16 @@ func (b *MemoryBackend) Cancel(jobID string) (bool, error) {
 	return true, nil
 }
 
-// removeWaitingLocked takes job off its kind's waiting list and reports
+// removeWaitingLocked takes job off its slot's waiting list and reports
 // whether it was on it.
 func (b *MemoryBackend) removeWaitingLocked(job *model.Job) bool {
-	waiting := b.waiting[job.Kind]
+	slot := slotOf(job)
+	waiting := b.waiting[slot]
 	i := slices.Index(waiting, job.Id)
 	if i < 0 {
 		return false
 	}
-	b.waiting[job.Kind] = slices.Delete(waiting, i, i+1)
+	b.waiting[slot] = slices.Delete(waiting, i, i+1)
 	return true
 }
 
@@ -908,14 +942,14 @@ func (b *MemoryBackend) ReleaseStaleSlots(interval time.Duration) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	for kind, holder := range b.slots {
+	for slot, holder := range b.slots {
 		if staleHolder(holder, b.jobs[holder], interval) {
-			logStaleSlotReleased(b.Logger, kind, holder)
-			delete(b.slots, kind)
+			logStaleSlotReleased(b.Logger, slot, holder)
+			delete(b.slots, slot)
 		}
 	}
-	for _, kind := range slices.Collect(maps.Keys(b.waiting)) {
-		if err := b.promoteLocked(kind); err != nil {
+	for _, slot := range slices.Collect(maps.Keys(b.waiting)) {
+		if err := b.promoteLocked(slot); err != nil {
 			return err
 		}
 	}

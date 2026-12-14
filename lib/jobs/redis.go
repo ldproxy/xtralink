@@ -39,14 +39,14 @@ type RedisBackend struct {
 	// priority, so that listing them needs no KEYS scan.
 	keyJobIDs string
 	keyTypes  string
-	// Per exclusive kind: the slot (the active Job's id, or a promoter's
-	// placeholder), the waiting list (Job ids, oldest first) and the run
-	// state; plus the set of every exclusive kind, so the sweep finds them
-	// without a KEYS scan.
+	// Per exclusive slot (s. slotOf): the slot itself (the active Job's id,
+	// or a promoter's placeholder) and its waiting list (Job ids, oldest
+	// first); plus the set of every exclusive slot, so the sweep finds them
+	// without a KEYS scan. Per exclusive kind: the run state.
 	keySlot           string
 	keyWaiting        string
 	keyRunState       string
-	keyExclusiveKinds string
+	keyExclusiveSlots string
 	// Per kind: what its processors registered (s. RegisterKind).
 	keyKinds     string
 	keyKindNames string
@@ -85,7 +85,7 @@ func NewRedisBackend(client redis.UniversalClient, cluster string) *RedisBackend
 		keySlot:           prefix + "slot:",
 		keyWaiting:        prefix + "waiting:",
 		keyRunState:       prefix + "state:",
-		keyExclusiveKinds: prefix + "exclusive",
+		keyExclusiveSlots: prefix + "exclusive",
 		keyKinds:          prefix + "kinds:",
 		keyKindNames:      prefix + "kinds",
 		channelWork:       prefix + "events:work",
@@ -273,20 +273,111 @@ func (b *RedisBackend) PushJobListen(job *model.Job, onProgress JobListener) err
 }
 
 func (b *RedisBackend) pushJob(job *model.Job, onProgress JobListener) error {
-	ctx := context.Background()
-	if _, noop := onProgress.(NoopJobListener); !noop && onProgress != nil {
-		b.watchJob(job.Id, onProgress)
+	if onConflictOf(job) == model.OnConflictfail {
+		return b.pushOrReject(job, onProgress)
 	}
+	ctx := context.Background()
 	defer b.publishJobChanged(ctx, job.Id)
 
-	if err := b.putJob(ctx, job); err != nil {
+	if err := b.store(ctx, job, onProgress); err != nil {
 		return err
 	}
-	logJobPushed(b.Logger, job)
 	if isExclusive(job) {
 		return b.wait(ctx, job)
 	}
 	return b.start(job)
+}
+
+func (b *RedisBackend) store(ctx context.Context, job *model.Job, onProgress JobListener) error {
+	if _, noop := onProgress.(NoopJobListener); !noop && onProgress != nil {
+		b.watchJob(job.Id, onProgress)
+	}
+	if err := b.putJob(ctx, job); err != nil {
+		return err
+	}
+	logJobPushed(b.Logger, job)
+	return nil
+}
+
+// pushOrReject pushes a Job with onConflict fail: it runs at once if its
+// slot is free and nobody waits for it, else it is stored already rejected
+// (s. reject). It never joins the waiting list, so it claims the slot
+// itself, as promote would, before the Job is even stored.
+func (b *RedisBackend) pushOrReject(job *model.Job, onProgress JobListener) error {
+	ctx := context.Background()
+	slot := slotOf(job)
+	if err := b.client.SAdd(ctx, b.keyExclusiveSlots, slot).Err(); err != nil {
+		return err
+	}
+	placeholder := newPlaceholder()
+	claimed, err := b.client.SetNX(ctx, b.keySlot+slot, placeholder, 0).Result()
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		holder, err := b.client.Get(ctx, b.keySlot+slot).Result()
+		if err != nil && err != redis.Nil {
+			return err
+		}
+		return b.pushRejected(job, heldError(job, holder), onProgress)
+	}
+
+	waiting, err := b.client.LLen(ctx, b.keyWaiting+slot).Result()
+	if err != nil {
+		return err
+	}
+	if waiting > 0 {
+		if err := b.pushRejected(job, waitingJobsError(job), onProgress); err != nil {
+			return err
+		}
+		if _, err := b.swapSlot(ctx, slot, placeholder, ""); err != nil {
+			return err
+		}
+		return b.promote(ctx, slot)
+	}
+
+	defer b.publishJobChanged(ctx, job.Id)
+	if err := b.store(ctx, job, onProgress); err != nil {
+		return err
+	}
+	swapped, err := b.swapSlot(ctx, slot, placeholder, job.Id)
+	if err != nil {
+		return err
+	}
+	if !swapped {
+		// The sweep took the placeholder for a dead promoter's, so the slot
+		// may belong to another Job by now.
+		return b.rejectStored(ctx, job.Id, heldError(job, ""))
+	}
+	logJobPromoted(b.Logger, job, 0)
+	return b.start(job)
+}
+
+func (b *RedisBackend) pushRejected(job *model.Job, reason string, onProgress JobListener) error {
+	ctx := context.Background()
+	defer b.publishJobChanged(ctx, job.Id)
+	reject(job, reason)
+	if err := b.store(ctx, job, onProgress); err != nil {
+		return err
+	}
+	logJobFinished(b.Logger, job, "exclusive job rejected")
+	return nil
+}
+
+// rejectStored is reject for a Job stored before its slot turned out to be
+// taken. Nothing of it was queued yet, so nothing else can be finishing it.
+func (b *RedisBackend) rejectStored(ctx context.Context, jobID, reason string) error {
+	defer b.publishJobChanged(ctx, jobID)
+	job, err := b.getJob(ctx, jobID)
+	if err != nil || job == nil {
+		return err
+	}
+	reject(job, reason)
+	if err := b.putJob(ctx, job); err != nil {
+		return err
+	}
+	logJobFinished(b.Logger, job, "exclusive job rejected")
+	return nil
 }
 
 // start queues what job runs first (s. Backend.PushJob).
@@ -297,21 +388,22 @@ func (b *RedisBackend) start(job *model.Job) error {
 	return b.queuePartials(job)
 }
 
-// wait appends an exclusive Job to its kind's waiting list, then tries to
+// wait appends an exclusive Job to its slot's waiting list, then tries to
 // promote it. It always goes through the list, even when the slot is free:
 // promote is the only place that decides which Job runs (s. OnConflict).
 func (b *RedisBackend) wait(ctx context.Context, job *model.Job) error {
+	slot := slotOf(job)
 	if _, err := b.client.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.RPush(ctx, b.keyWaiting+job.Kind, job.Id)
-		pipe.SAdd(ctx, b.keyExclusiveKinds, job.Kind)
+		pipe.RPush(ctx, b.keyWaiting+slot, job.Id)
+		pipe.SAdd(ctx, b.keyExclusiveSlots, slot)
 		return nil
 	}); err != nil {
 		return err
 	}
-	return b.promote(ctx, job.Kind)
+	return b.promote(ctx, slot)
 }
 
-// promote hands kind's slot to a waiting Job, if the slot is free and a Job
+// promote hands slot to a waiting Job, if the slot is free and a Job
 // is waiting. Whoever sets the placeholder is the only promoter until it
 // lets go, so choosing by onConflict races no other promoter, only pushes
 // appending and cancels removing, and LREM settles those.
@@ -323,15 +415,15 @@ func (b *RedisBackend) wait(ctx context.Context, job *model.Job) error {
 //
 // An error leaves the placeholder in place; the sweep frees it (s.
 // ReleaseStaleSlots).
-func (b *RedisBackend) promote(ctx context.Context, kind string) error {
+func (b *RedisBackend) promote(ctx context.Context, slot string) error {
 	for {
 		placeholder := newPlaceholder()
-		claimed, err := b.client.SetNX(ctx, b.keySlot+kind, placeholder, 0).Result()
+		claimed, err := b.client.SetNX(ctx, b.keySlot+slot, placeholder, 0).Result()
 		if err != nil || !claimed {
 			return err
 		}
 
-		job, err := b.popWaiting(ctx, kind)
+		job, err := b.popWaiting(ctx, slot)
 		if err != nil {
 			return err
 		}
@@ -339,23 +431,23 @@ func (b *RedisBackend) promote(ctx context.Context, kind string) error {
 			return b.startPromoted(ctx, job, placeholder)
 		}
 
-		if _, err := b.swapSlot(ctx, kind, placeholder, ""); err != nil {
+		if _, err := b.swapSlot(ctx, slot, placeholder, ""); err != nil {
 			return err
 		}
-		waiting, err := b.client.LLen(ctx, b.keyWaiting+kind).Result()
+		waiting, err := b.client.LLen(ctx, b.keyWaiting+slot).Result()
 		if err != nil || waiting == 0 {
 			return err
 		}
 	}
 }
 
-// popWaiting takes the Job to promote off kind's waiting list and
+// popWaiting takes the Job to promote off slot's waiting list and
 // dismisses the ones it supersedes, or returns nil if none is waiting. The
 // policy is the newest waiting Job's, the latest word on how the kind
 // wants to run. An id whose LREM removes nothing was cancelled meanwhile
 // and is passed over.
-func (b *RedisBackend) popWaiting(ctx context.Context, kind string) (*model.Job, error) {
-	key := b.keyWaiting + kind
+func (b *RedisBackend) popWaiting(ctx context.Context, slot string) (*model.Job, error) {
+	key := b.keyWaiting + slot
 	for {
 		waiting, err := b.client.LRange(ctx, key, 0, -1).Result()
 		if err != nil || len(waiting) == 0 {
@@ -411,7 +503,8 @@ func (b *RedisBackend) popWaiting(ctx context.Context, kind string) (*model.Job,
 // settled lets the slot go, since its own release may have run before it
 // held it.
 func (b *RedisBackend) startPromoted(ctx context.Context, job *model.Job, placeholder string) error {
-	swapped, err := b.swapSlot(ctx, job.Kind, placeholder, job.Id)
+	slot := slotOf(job)
+	swapped, err := b.swapSlot(ctx, slot, placeholder, job.Id)
 	if err != nil {
 		return err
 	}
@@ -419,7 +512,7 @@ func (b *RedisBackend) startPromoted(ctx context.Context, job *model.Job, placeh
 		if err := b.returnToWaiting(ctx, job); err != nil {
 			return err
 		}
-		return b.promote(ctx, job.Kind)
+		return b.promote(ctx, slot)
 	}
 	defer b.publishJobChanged(ctx, job.Id)
 
@@ -429,7 +522,7 @@ func (b *RedisBackend) startPromoted(ctx context.Context, job *model.Job, placeh
 	}
 	switch {
 	case fresh == nil || IsSettled(fresh):
-		return b.release(ctx, job.Kind, job.Id)
+		return b.release(ctx, slot, job.Id)
 	case fresh.FinishedAt > 0:
 		return nil // its cleanup settles it, and that releases the slot
 	case fresh.Status == model.StatusDISMISSED:
@@ -443,7 +536,7 @@ func (b *RedisBackend) startPromoted(ctx context.Context, job *model.Job, placeh
 }
 
 func (b *RedisBackend) returnToWaiting(ctx context.Context, job *model.Job) error {
-	key := b.keyWaiting + job.Kind
+	key := b.keyWaiting + slotOf(job)
 	if onConflictOf(job) == model.OnConflictskipWaiting {
 		return b.client.RPush(ctx, key, job.Id).Err()
 	}
@@ -509,7 +602,7 @@ func (b *RedisBackend) dismissWaiting(ctx context.Context, jobID, reason string)
 // onSettled is where a Job's end of life is handled, called from every
 // point that settles one. In order: an exclusive Job's run state, so the
 // Job promoted next already sees it; its slot; and the follow-ups, which
-// may be exclusive Jobs of the same kind waiting for that slot.
+// may be exclusive Jobs waiting for that slot.
 //
 // followUps is false only for a failed cleanup, which never spawned them;
 // every other refusal is pushFollowUps' own.
@@ -525,7 +618,7 @@ func (b *RedisBackend) onSettled(ctx context.Context, jobID string, followUps bo
 				return err
 			}
 		}
-		if err := b.release(ctx, job.Kind, jobID); err != nil {
+		if err := b.release(ctx, slotOf(job), jobID); err != nil {
 			return err
 		}
 	}
@@ -536,23 +629,23 @@ func (b *RedisBackend) onSettled(ctx context.Context, jobID string, followUps bo
 	return b.pushFollowUps(job)
 }
 
-// release frees kind's slot if jobID holds it, and promotes the next Job.
-func (b *RedisBackend) release(ctx context.Context, kind, jobID string) error {
-	released, err := b.swapSlot(ctx, kind, jobID, "")
+// release frees slot if jobID holds it, and promotes the next Job.
+func (b *RedisBackend) release(ctx context.Context, slot, jobID string) error {
+	released, err := b.swapSlot(ctx, slot, jobID, "")
 	if err != nil || !released {
 		return err
 	}
-	return b.promote(ctx, kind)
+	return b.promote(ctx, slot)
 }
 
-// swapSlot replaces kind's slot with next, or deletes it if next is empty,
+// swapSlot replaces slot with next, or deletes it if next is empty,
 // but only while holder holds it, and reports whether it did. Every change
 // to a held slot goes through here: whoever read the holder earlier, a
 // release, the sweep or a promoter, may find another holder there by now,
 // and overwriting or deleting that one's slot would start a second Job.
 // WATCH makes the comparison and the change one step.
-func (b *RedisBackend) swapSlot(ctx context.Context, kind, holder, next string) (bool, error) {
-	key := b.keySlot + kind
+func (b *RedisBackend) swapSlot(ctx context.Context, slot, holder, next string) (bool, error) {
+	key := b.keySlot + slot
 	var swapped bool
 	swapIfHeld := func(tx *redis.Tx) error {
 		swapped = false
@@ -582,7 +675,7 @@ func (b *RedisBackend) swapSlot(ctx context.Context, kind, holder, next string) 
 		}
 		return swapped, err
 	}
-	return false, fmt.Errorf("changing exclusive slot of %s: too much contention", kind)
+	return false, fmt.Errorf("changing exclusive slot %s: too much contention", slot)
 }
 
 func (b *RedisBackend) GetRunState(kind string) (*model.RunState, error) {
@@ -651,29 +744,29 @@ func (b *RedisBackend) GetKind(kind string) (*KindDefaults, error) {
 	return &defaults, nil
 }
 
-// ReleaseStaleSlots (s. Backend.ReleaseStaleSlots) promotes every kind,
-// not only those it freed a slot of: a crash between appending to the
-// waiting list and promoting leaves a free slot with Jobs waiting.
+// ReleaseStaleSlots (s. Backend.ReleaseStaleSlots) promotes every slot,
+// not only those it freed: a crash between appending to the waiting list
+// and promoting leaves a free slot with Jobs waiting.
 func (b *RedisBackend) ReleaseStaleSlots(interval time.Duration) error {
 	ctx := context.Background()
-	kinds, err := b.client.SMembers(ctx, b.keyExclusiveKinds).Result()
+	slots, err := b.client.SMembers(ctx, b.keyExclusiveSlots).Result()
 	if err != nil {
 		return err
 	}
-	for _, kind := range kinds {
-		if err := b.releaseIfStale(ctx, kind, interval); err != nil {
+	for _, slot := range slots {
+		if err := b.releaseIfStale(ctx, slot, interval); err != nil {
 			return err
 		}
-		if err := b.promote(ctx, kind); err != nil {
+		if err := b.promote(ctx, slot); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// releaseIfStale frees kind's slot if its holder is stale.
-func (b *RedisBackend) releaseIfStale(ctx context.Context, kind string, interval time.Duration) error {
-	holder, err := b.client.Get(ctx, b.keySlot+kind).Result()
+// releaseIfStale frees slot if its holder is stale.
+func (b *RedisBackend) releaseIfStale(ctx context.Context, slot string, interval time.Duration) error {
+	holder, err := b.client.Get(ctx, b.keySlot+slot).Result()
 	if err == redis.Nil {
 		return nil
 	}
@@ -691,9 +784,9 @@ func (b *RedisBackend) releaseIfStale(ctx context.Context, kind string, interval
 		return nil
 	}
 
-	released, err := b.swapSlot(ctx, kind, holder, "")
+	released, err := b.swapSlot(ctx, slot, holder, "")
 	if released {
-		logStaleSlotReleased(b.Logger, kind, holder)
+		logStaleSlotReleased(b.Logger, slot, holder)
 	}
 	return err
 }
@@ -1370,7 +1463,7 @@ func (b *RedisBackend) Cancel(jobID string) (bool, error) {
 	}
 
 	if isExclusive(job) {
-		removed, err := b.client.LRem(ctx, b.keyWaiting+job.Kind, 1, jobID).Result()
+		removed, err := b.client.LRem(ctx, b.keyWaiting+slotOf(job), 1, jobID).Result()
 		if err != nil {
 			return false, err
 		}

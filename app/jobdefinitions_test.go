@@ -197,6 +197,53 @@ jobs:
 	}
 }
 
+func TestLoadSettings_ParsesExclusiveKey(t *testing.T) {
+	path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: nba-change
+    workflow: nba-transform
+    exclusive: true
+    exclusiveKey: nba-${inputs.id}
+    onConflict: fail
+`)
+
+	settings, err := LoadSettings(path)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	def := settings.JobDefinitions[0]
+	if def.ExclusiveKey != "nba-${inputs.id}" || def.OnConflict == nil || *def.OnConflict != model.OnConflictfail {
+		t.Errorf("exclusiveKey = %q, onConflict = %v", def.ExclusiveKey, def.OnConflict)
+	}
+}
+
+func TestLoadSettings_RejectsInvalidExclusiveKeyAndFail(t *testing.T) {
+	cases := map[string]struct {
+		fields string
+		want   string
+	}{
+		"key without exclusive":      {"exclusiveKey: nba-${inputs.id}", "exclusiveKey requires exclusive"},
+		"key with carryOutputs":      {"exclusive: true\n    exclusiveKey: nba-${inputs.id}\n    carryOutputs: [cursor]", "carryOutputs"},
+		"key with skipNew":           {"exclusive: true\n    exclusiveKey: nba-${inputs.id}\n    onConflict: skipNew", "queue or fail"},
+		"key with skipWaiting":       {"exclusive: true\n    exclusiveKey: nba-${inputs.id}\n    onConflict: skipWaiting", "queue or fail"},
+		"fail without exclusive":     {"onConflict: fail", "onConflict fail requires exclusive"},
+		"key with a broken template": {"exclusive: true\n    exclusiveKey: nba-${inputs.}", "exclusiveKey"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, minimalPackageAndWorkflows+`
+jobs:
+  - kind: nba-change
+    workflow: nba-transform
+    `+c.fields+"\n")
+
+			if _, err := LoadSettings(path); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want one containing %q", err, c.want)
+			}
+		})
+	}
+}
+
 func TestLoadSettings_RejectsJobMappingSyntaxErrors(t *testing.T) {
 	for section, mapping := range map[string]string{
 		"parameters": "parameters:\n      foo: ${parent.inputs.foo ?}",

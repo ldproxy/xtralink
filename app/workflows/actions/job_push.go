@@ -16,7 +16,7 @@ import (
 // Each parameter maps onto one field of model.JobConfiguration, so the
 // step reads the same way the pushed Job looks: kind, label, description,
 // priority, inputs, context, ttlSeconds, setup, cleanup, partials,
-// sequential, followUps, exclusive, onConflict, carryOutputs.
+// sequential, followUps, exclusive, onConflict, carryOutputs, exclusiveKey.
 //
 // `partials:` names the JobDefinitions the Job's PartialJobs run, which is
 // what binds each of them to a workflow; job:push never declares new ones
@@ -129,6 +129,10 @@ func jobConfiguration(params map[string]any) (*model.JobConfiguration, error) {
 	if err != nil {
 		return nil, err
 	}
+	exclusiveKey, err := optionalStringParam(params, "exclusiveKey")
+	if err != nil {
+		return nil, err
+	}
 
 	return &model.JobConfiguration{
 		Kind:         kind,
@@ -146,6 +150,7 @@ func jobConfiguration(params map[string]any) (*model.JobConfiguration, error) {
 		Exclusive:    exclusive,
 		OnConflict:   onConflict,
 		CarryOutputs: carryOutputs,
+		ExclusiveKey: exclusiveKey,
 	}, nil
 }
 
@@ -254,6 +259,18 @@ func optionalOnConflictParam(params map[string]any, key string) (*model.OnConfli
 	}
 	onConflict := model.OnConflict(value)
 	return &onConflict, nil
+}
+
+func optionalStringParam(params map[string]any, key string) (*string, error) {
+	raw, ok := params[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("%s: must be a string, got %T", key, raw)
+	}
+	return &value, nil
 }
 
 func optionalStringsParam(params map[string]any, key string) (*[]string, error) {
