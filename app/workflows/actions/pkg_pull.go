@@ -2,6 +2,7 @@ package actions
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/app/pkg"
@@ -33,5 +34,11 @@ func (a *PullAction) Run(ctx *workflows.StepContext) (workflows.StepResult, erro
 		return workflows.StepResult{}, err
 	}
 
-	return workflows.One(map[string]any{"path": p.ResolvedLocalPath}), nil
+	absLocalPath, err := filepath.Abs(p.ResolvedLocalPath)
+	if err != nil {
+		return workflows.StepResult{}, err
+	}
+
+	// "path" predates "absLocalPath" and is kept for existing workflows.
+	return workflows.One(map[string]any{"path": p.ResolvedLocalPath, "absLocalPath": absLocalPath}), nil
 }

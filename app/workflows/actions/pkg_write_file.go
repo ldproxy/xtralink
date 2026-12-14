@@ -34,7 +34,7 @@ import (
 // that breaks on the first quote.
 //
 // The output "path" is the package-relative path written, so it can feed
-// the next pkg:* step; "localPath" is the absolute path of the file, for a
+// the next pkg:* step; "absLocalPath" is the absolute path of the file, for a
 // cmd:exec step, which runs in the working directory of the process.
 //
 // An existing file is overwritten, so a re-run of the same workflow lands
@@ -82,14 +82,14 @@ func (a *WriteFileAction) Run(ctx *workflows.StepContext) (workflows.StepResult,
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: could not write %q: %w", relPath, err)
 	}
 
-	localPath, err := filepath.Abs(file)
+	absLocalPath, err := filepath.Abs(file)
 	if err != nil {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: %w", err)
 	}
 
 	ctx.Logger.Debug().Str("pkg", pkgId).Str("path", relPath).Int("bytes", len(content)).Msg("wrote file")
 
-	return workflows.One(map[string]any{"path": path.Clean(relPath), "localPath": localPath}), nil
+	return workflows.One(map[string]any{"path": path.Clean(relPath), "absLocalPath": absLocalPath}), nil
 }
 
 // FileFormats are the values pkg:write_file's "format" accepts.

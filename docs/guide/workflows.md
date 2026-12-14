@@ -390,15 +390,15 @@ Finds the first file matching a glob, in alphabetical order.
 
 - `pkg` (required): any package type.
 - `path` (required): a glob relative to the package root (`*`, `?`, `[...]`; no `**`).
-- Outputs: `path`, the match relative to the package root, and `dir`, its directory (`""` at the
-  root).
+- Outputs: `path`, the match relative to the package root, `absLocalPath`, its absolute path, and
+  `dir`, its directory (`""` at the root).
 
 Directories never match. Without a match the workflow ends here, successfully.
 
 ### `pkg:find_each`
 
 Like `pkg:find_any`, but returns every match, in alphabetical order: the remaining steps run once
-per match, each with its own `path` and `dir`. Without matches the workflow ends here,
+per match, each with its own `path`, `absLocalPath` and `dir`. Without matches the workflow ends here,
 successfully.
 
 ### `pkg:mv_file`
@@ -417,7 +417,8 @@ Several moves followed by one `pkg:push` per package land on the remote as one s
 Pulls a package's remote into its local mirror, like `pkg pull`.
 
 - `pkg` (required): any package type.
-- Outputs: `path`, the absolute path of the local mirror.
+- Outputs: `path` and `absLocalPath`, both the absolute path of the local mirror. `path` is kept
+  for existing workflows; use `absLocalPath`.
 
 ### `pkg:push`
 
@@ -459,7 +460,7 @@ Writes a file into a package's mirror.
 - `content` (required).
 - `format` (optional): `json` or `yaml`.
 - Outputs: `path`, the path written, relative to the package (cleaned: `./a//b/../c.txt` gives
-  `a/c.txt`), for later `pkg:*` steps; `localPath`, the absolute path of the file, for `cmd:exec`.
+  `a/c.txt`), for later `pkg:*` steps; `absLocalPath`, the absolute path of the file, for `cmd:exec`.
 
 Without `format`, `content` must be text, a number or a boolean. With `format: json` or
 `format: yaml`, any value is serialized as a whole, with sorted keys (JSON: two-space indentation,

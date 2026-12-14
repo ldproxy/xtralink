@@ -32,7 +32,7 @@ workflows:
         format: json
         content: ${parameters.eingaben}
       - action: cmd:exec
-        cmd: nba-cli deliver profile update --base data -i ${outputs.eingaben.localPath}
+        cmd: nba-cli deliver profile update --base data -i ${outputs.eingaben.absLocalPath}
 
   - id: nba-quittierung
     steps:

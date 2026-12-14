@@ -24,6 +24,11 @@ func TestPullAction_PullsAndExposesLocalPath(t *testing.T) {
 	if got := result.Outputs[0]["path"]; got != foo.ResolvedLocalPath {
 		t.Errorf("path = %v, want %v", got, foo.ResolvedLocalPath)
 	}
+	absLocalPath, _ := result.Outputs[0]["absLocalPath"].(string)
+	if !filepath.IsAbs(absLocalPath) {
+		t.Errorf("absLocalPath = %q, want an absolute path", absLocalPath)
+	}
+	assertFileContent(t, filepath.Join(absLocalPath, "a.zip"), "a")
 
 	assertFileContent(t, filepath.Join(foo.ResolvedLocalPath, "a.zip"), "a")
 }

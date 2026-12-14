@@ -41,6 +41,11 @@ func TestFindAnyAction_ReturnsFirstMatchOnly(t *testing.T) {
 	if result.Outputs[0]["path"] != "a.zip" {
 		t.Errorf("path = %v, want a.zip (alphabetically first)", result.Outputs[0]["path"])
 	}
+	absLocalPath, _ := result.Outputs[0]["absLocalPath"].(string)
+	if !filepath.IsAbs(absLocalPath) {
+		t.Errorf("absLocalPath = %q, want an absolute path", absLocalPath)
+	}
+	assertFileContent(t, absLocalPath, "a")
 }
 
 func TestFindEachAction_ReturnsOneOutputPerMatch(t *testing.T) {
@@ -144,7 +149,7 @@ func TestFindOutput_DirIsThePathsDirectory(t *testing.T) {
 	}
 	for relPath, wantDir := range cases {
 		t.Run(relPath, func(t *testing.T) {
-			out := findOutput(relPath)
+			out := findOutput("/mirror", relPath)
 			if out["dir"] != wantDir {
 				t.Errorf("dir = %q, want %q", out["dir"], wantDir)
 			}
