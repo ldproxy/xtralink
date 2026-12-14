@@ -76,5 +76,6 @@ Both backends (memory and Redis, as the existing `runner_backends_test.go` does)
 
 ## Out of scope
 
-- Exclusivity scoped finer than the kind (e.g. per dataset).
+Exclusivity scoped finer than the kind is added by `docs/specs/exclusive-keys.md`.
+
 - Carrying state across clusters.

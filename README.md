@@ -294,6 +294,33 @@ echo "failureDetail=angehalten: letzte Lieferung nicht quittiert" >> "$XTRALINK_
 exit 3
 ```
 
+## Exclusive jobs
+
+A job definition (or a push) can keep jobs from running at the same time, across the cluster:
+
+```yaml
+jobs:
+  - kind: nba-delivery
+    workflow: delivery
+    exclusive: true                      # at most one job of this kind (or key) runs at a time
+    exclusiveKey: nba-${inputs.profile}  # optional: the slot is the key, shared across kinds
+  - kind: nba-profile-change
+    workflow: profile-change
+    exclusive: true
+    exclusiveKey: nba-${inputs.profile}
+    onConflict: fail                     # queue (default) | skipNew | skipWaiting | fail
+```
+
+- `exclusive: true` without a key gives each kind one slot; the next job waits until the active one
+  has settled. `onConflict: skipNew` / `skipWaiting` keep only the oldest / newest waiting job, and
+  `carryOutputs` hands named outputs to the next job of the kind (s. `docs/specs/exclusive-jobs.md`).
+- `exclusiveKey` is a template over the job's `inputs`, resolved when the job is pushed. Jobs with the
+  same key share one slot, whatever their kind; jobs with different keys run in parallel. It allows
+  only `onConflict: queue` or `fail`, and no `carryOutputs`.
+- `onConflict: fail` never waits: if the slot is held, or other jobs wait for it, the job is stored
+  as `FAILED` without running anything, with the output `failure` = `{"status": 409, "detail": ...}`
+  (s. `docs/specs/exclusive-keys.md`).
+
 ## Validate command (`validate`)
 
 Checks the config without changing anything: that it loads, that every
