@@ -70,6 +70,7 @@ export namespace GenModel {
       QUEUE = "queue",
       SKIP_NEW = "skipNew",
       SKIP_WAITING = "skipWaiting",
+      FAIL = "fail",
     }
   }
 
@@ -204,7 +205,8 @@ export namespace GenModel {
        */
       exclusive: boolean;
       /**
-       * Which waiting Job of an exclusive kind runs next. Unset means queue.
+       * Which waiting Job of an exclusive kind runs next. Unset means queue;
+       * fail rejects the Job with 409 when its slot is taken.
        * @optional
        */
       onConflict: Enums.OnConflict;
@@ -214,6 +216,12 @@ export namespace GenModel {
        * @optional
        */
       carryOutputs: string[];
+      /**
+       * The resolved exclusive key: Jobs with the same key share one slot,
+       * across kinds.
+       * @optional
+       */
+      exclusiveKey: string;
     };
 
     export type JobConfiguration = {
@@ -241,7 +249,8 @@ export namespace GenModel {
        */
       exclusive: boolean;
       /**
-       * Which waiting Job of an exclusive kind runs next. Unset means queue.
+       * Which waiting Job of an exclusive kind runs next. Unset means queue;
+       * fail rejects the Job with 409 when its slot is taken.
        * @optional
        */
       onConflict: Enums.OnConflict;
@@ -251,6 +260,13 @@ export namespace GenModel {
        * @optional
        */
       carryOutputs: string[];
+      /**
+       * A template over inputs (e.g. nba-${inputs.id}), resolved on push:
+       * Jobs with the same key share one slot, across kinds. Requires
+       * exclusive.
+       * @optional
+       */
+      exclusiveKey: string;
     };
 
     export type PartialJobConfiguration = {

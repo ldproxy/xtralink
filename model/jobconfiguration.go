@@ -19,6 +19,7 @@ type JobConfiguration struct {
 	Exclusive    *bool              `json:"exclusive"`
 	OnConflict   *OnConflict        `json:"onConflict"`
 	CarryOutputs *[]string          `json:"carryOutputs"`
+	ExclusiveKey *string            `json:"exclusiveKey"`
 }
 
 func NewJobConfiguration(
@@ -38,6 +39,7 @@ func NewJobConfiguration(
 	exclusive *bool,
 	onConflict *OnConflict,
 	carryOutputs *[]string,
+	exclusiveKey *string,
 ) *JobConfiguration {
 
 	return &JobConfiguration{
@@ -57,5 +59,6 @@ func NewJobConfiguration(
 		Exclusive:    exclusive,
 		OnConflict:   onConflict,
 		CarryOutputs: carryOutputs,
+		ExclusiveKey: exclusiveKey,
 	}
 }

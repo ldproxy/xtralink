@@ -9,5 +9,5 @@ public interface Identifiers {
   enum ProgressOperation { ADD, SUBTRACT };
   enum Result { SUCCESS, FAILURE, RETRY, ONHOLD };
   enum Queue { LOCAL, REDIS, RPC };
-  enum OnConflict { queue, skipNew, skipWaiting };
+  enum OnConflict { queue, skipNew, skipWaiting, fail };
 }

@@ -18,7 +18,8 @@ public record JobConfiguration(
     java.util.Optional<Integer> ttlSeconds,
     java.util.Optional<Boolean> exclusive,
     java.util.Optional<Identifiers.OnConflict> onConflict,
-    java.util.Optional<java.util.List<String>> carryOutputs
+    java.util.Optional<java.util.List<String>> carryOutputs,
+    java.util.Optional<String> exclusiveKey
   ) {
 
 public JobConfiguration(
@@ -37,7 +38,8 @@ public JobConfiguration(
   java.util.Optional<Integer> ttlSeconds,
   java.util.Optional<Boolean> exclusive,
   java.util.Optional<Identifiers.OnConflict> onConflict,
-  java.util.Optional<java.util.List<String>> carryOutputs
+  java.util.Optional<java.util.List<String>> carryOutputs,
+  java.util.Optional<String> exclusiveKey
 ) {
   this.kind = kind;
   this.priority = priority;
@@ -55,6 +57,7 @@ public JobConfiguration(
   this.exclusive = exclusive;
   this.onConflict = onConflict;
   this.carryOutputs = carryOutputs;
+  this.exclusiveKey = exclusiveKey;
 }
   
 }

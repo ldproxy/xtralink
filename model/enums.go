@@ -42,4 +42,5 @@ const (
 	OnConflictqueue       OnConflict = "queue"
 	OnConflictskipNew     OnConflict = "skipNew"
 	OnConflictskipWaiting OnConflict = "skipWaiting"
+	OnConflictfail        OnConflict = "fail"
 )
