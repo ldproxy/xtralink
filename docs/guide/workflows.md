@@ -328,8 +328,8 @@ exit 3
 Pushes a job onto the queue and continues at once; it does not wait for the job.
 
 - `kind` (required).
-- `label`, `description` (optional, strings).
-- `priority` (optional, default 1000; higher runs first).
+- `label`, `description` (optional, strings; any other type fails the step).
+- `priority` (optional, a number, default 1000; higher runs first).
 - `inputs`, `context` (optional, maps).
 - `ttlSeconds` (optional, number), s. [jobs](jobs.md#retention).
 - `setup`, `cleanup`, `sequential` (optional, `true` or `false`).
@@ -338,7 +338,7 @@ Pushes a job onto the queue and continues at once; it does not wait for the job.
   parameters as the step itself, `followUps` included.
 - `exclusive`, `onConflict`, `carryOutputs`, `exclusiveKey` (optional), s.
   [exclusive jobs](jobs.md#exclusive-jobs).
-- Outputs: none.
+- Outputs: `id` and `status` (e.g. `ACCEPTED`) of the pushed job.
 
 What each field means is in [jobs](jobs.md). Fields left out are filled from the job definition of
 `kind`, if there is one, and then from what the kind's processors registered. A kind in
@@ -458,7 +458,7 @@ Writes a file into a package's mirror.
 - `path` (required). Missing directories are created; an existing file is overwritten.
 - `content` (required).
 - `format` (optional): `json` or `yaml`.
-- Outputs: `path`, the absolute path of the file written.
+- Outputs: `path`, the path written, relative to the package (cleaned: `./a//b/../c.txt` gives `a/c.txt`).
 
 Without `format`, `content` must be text, a number or a boolean. With `format: json` or
 `format: yaml`, any value is serialized as a whole, with sorted keys (JSON: two-space indentation,

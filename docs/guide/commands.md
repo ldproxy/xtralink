@@ -179,7 +179,9 @@ Concepts, job definitions and exclusive jobs: [Jobs](jobs.md). Where jobs are ke
 xtralink job push <kind> [flags]
 ```
 
-Pushes a new job of `<kind>` and returns without waiting for it.
+Pushes a new job of `<kind>` and returns without waiting for it. Needs a queue other processes
+can reach: `redis`, or `rpc` with `settings.rpc.url`. With a `local` queue, or `rpc` without a
+url, it fails before pushing, since the job would live only inside this process.
 
 - `--inputs=<json>`: inputs as a JSON object (default: none).
 - `--label=<text>`: a human-readable label.
@@ -252,6 +254,7 @@ xtralink job state reset <kind>
 ```
 
 Forgets the run state of an exclusive kind, so its next job starts from scratch. Prints nothing.
+Not available over RPC: run it in the process that owns the queue (the rpc server).
 
 ### job kind get
 
@@ -269,7 +272,7 @@ xtralink job kind list
 ```
 
 Prints one line per registered kind, sorted by kind:
-`<kind>\t<partials>\t<exclusive>\t<onConflict>\t<carryOutputs>`. Lists are comma-separated,
+`<kind>\t<partials>\t<exclusive>\t<onConflict>\t<carryOutputs>\t<exclusiveKey>`. Lists are comma-separated,
 unset fields show as `-`.
 
 ## Checking

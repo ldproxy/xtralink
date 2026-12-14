@@ -106,7 +106,9 @@ Parameters:
   the workflow does not declare are ignored; defaults and `required` apply as in `flow run`.
   Values keep their JSON type, there is no conversion.
 - With `parameters:`, every parameter comes from that mapping and nothing is taken from the inputs
-  by name. A value that resolves to null leaves the parameter to its default.
+  by name. A value that resolves to null leaves the parameter to its default. Every required
+  parameter without a default must be mapped; a gap is an error when the config is loaded.
+  Without the mapping, a missing required input fails only when the job runs.
 
 The mapping is a template (s. [workflows](workflows.md#templates)) with these in scope:
 
@@ -148,8 +150,9 @@ Failure:
   `failure` = `{status, type, detail}`, and the job's error is `detail` alone.
 - The `outputs:` mapping is not written for a failed run.
 - The queue does not retry a failed workflow. For retries, use `retry_policy` on the steps.
-- The workflow must end in exactly one branch: one that forks (`pkg:find_each` with several
-  matches) or ends early (`pkg:find_any` without a match) fails the partial job.
+- The workflow must end in exactly one branch. One that forks (`pkg:find_each` with several
+  matches) fails the partial job, and so does one that ends early (`pkg:find_any` without a
+  match): `workflow "<id>" halted without a result at step "<step>"`.
 
 The workflow is validated before every run; an invalid one fails the partial job. Unlike
 `flow run`, a job does not take the per-workflow lock, so several jobs may run the same workflow at
@@ -242,9 +245,9 @@ Several workers may process the same kinds, as long as they share the queue.
 
 `settings.queue` decides where jobs live (s. [configuration](configuration.md)):
 
-- `local` (default): in the memory of the process. A job pushed by one command is gone when that
-  command exits, so `job push` and `job process` as separate commands do not see each other. It is
-  for `flow run --workers`, and for jobs pushed by workflows running inside `job process`.
+- `local` (default): in the memory of the process. It is for `flow run --workers`, and for jobs
+  pushed by workflows running inside `job process`. `job push` refuses it, since no other process
+  could see the job.
 - `redis`: in Redis, shared by every process with the same `settings.cluster`. Needs
   `settings.redis` (s. [configuration](configuration.md)). Jobs, run states and registered kinds
   survive the processes.
@@ -275,7 +278,8 @@ settings:
 
 ### `job push`
 
-Pushes a job and prints its id and status, tab-separated.
+Pushes a job and prints its id and status, tab-separated. Needs a `redis` queue, or `rpc` with
+`settings.rpc.url`.
 
 ```bash
 xtralink job push nba-lieferung --inputs '{"antragsnummer": "4711"}' --label "Lieferung 4711" --priority 2000
@@ -331,7 +335,8 @@ The kind must have a definition under `jobs:`; `"*"` fails if there is none.
 ### `job state get` / `job state reset`
 
 Print the run state of an exclusive kind as JSON (`null` if there is none), or forget it, so the
-next job starts without `_previous`.
+next job starts without `_previous`. `job state reset` is not available over RPC: run it on the
+rpc server.
 
 ```bash
 xtralink job state get sync-dhk
@@ -342,8 +347,8 @@ xtralink job state reset sync-dhk
 
 `job kind get` prints what the workers of a kind registered, as JSON (`partials`, `exclusive`,
 `onConflict`, `carryOutputs`, `exclusiveKey`), or `null` if no worker has registered it yet.
-`job kind list` prints one line per registered kind: kind, partials, exclusive, onConflict and
-carryOutputs, tab-separated, `-` where unset.
+`job kind list` prints one line per registered kind: kind, partials, exclusive, onConflict,
+carryOutputs and exclusiveKey, tab-separated, `-` where unset.
 
 ```bash
 xtralink job kind get nba-lieferung

@@ -91,8 +91,9 @@ ACL SETUSER xtralink on >... ~xtralink:{<cluster>}:* &xtralink:{<cluster>}:*
 `settings.cluster` names a group of instances that share the queue and the workflow lock through
 Redis. Only instances with the same configuration should use the same value.
 
-Without it, the hostname is used. Instances on different hosts then do not share anything: set
-`cluster` explicitly as soon as more than one host is involved.
+Without it, the hostname is used, and xtralink logs a warning at startup. Instances on different
+hosts then do not share anything: set `cluster` explicitly as soon as more than one host is
+involved.
 
 ## RPC
 
@@ -128,7 +129,8 @@ settings:
 - A client can do what a runner needs, and read jobs, kinds and run states (`job status`, `job
   get`, `job list`, `job kind get`, `job kind list`, `job state get`). Pushing a job, from
   `job push` or a `job:push` step, needs `allowPush: true` on the server, since a pushed job runs
-  a workflow with inputs the client chose. `job state reset` is not served: run it on the server.
+  a workflow with inputs the client chose. `job state reset` and cancelling are not served: a client fails them at once, naming the
+  server as the place to run them.
 - `allowPush` only applies to the server.
 - `xtralink validate` checks that `url` answers as a jobs RPC endpoint.
 
