@@ -207,8 +207,6 @@ workflows:
 jobs:
   - kind: step-a
     workflow: needs-param
-    parameters:
-      unrelated: "value"
 `
 	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
 	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {

@@ -33,9 +33,11 @@ type JobDefinition struct {
 	// Workflow is the id of a Workflow declared under workflows:.
 	Workflow string `yaml:"workflow"`
 	// Parameters, if present, is an explicit input mapping (template
-	// expressions): every one of the Workflow's required params must
-	// appear here. If absent, the Job's Inputs are mapped automatically by
-	// field name onto the Workflow's declared params instead.
+	// expressions): every one of the Workflow's required params without a
+	// default must appear here, checked at config load. If absent, the
+	// Job's Inputs are mapped automatically by field name onto the
+	// Workflow's declared params instead, which only the pushed Job can
+	// satisfy.
 	Parameters map[string]any `yaml:"parameters,omitempty"`
 	// Outputs is an explicit output mapping: keys become entries in the
 	// shared Job's Outputs, values are template expressions resolved
@@ -70,9 +72,9 @@ func (s *Settings) GetJobDefinition(kind string) (*JobDefinition, error) {
 }
 
 // validateJobDefinitions checks only what Settings itself can verify
-// (kind uniqueness, a referenced workflow actually exists) - same split as
-// validateWorkflows: whether the workflow's params are satisfiable by a
-// definition's parameters mapping needs the Action registry and is deferred
+// (kind uniqueness, a referenced workflow actually exists, an explicit
+// parameters mapping covers the workflow's required params) - same split
+// as validateWorkflows: anything needing the Action registry is deferred
 // to app/workflows, just like Validate() already does for plain workflows.
 func validateJobDefinitions(settings *Settings) error {
 	seenKinds := map[string]bool{}
@@ -95,6 +97,9 @@ func validateJobDefinitions(settings *Settings) error {
 		if err := workflows.CheckTemplates(map[string]any(def.Parameters)); err != nil {
 			return fmt.Errorf("jobs[%d] (%s): parameters: %w", i, def.Kind, err)
 		}
+		if err := checkRequiredParamsMapped(settings, def); err != nil {
+			return fmt.Errorf("jobs[%d] (%s): %w", i, def.Kind, err)
+		}
 		if err := workflows.CheckTemplates(map[string]any(def.Outputs)); err != nil {
 			return fmt.Errorf("jobs[%d] (%s): outputs: %w", i, def.Kind, err)
 		}
@@ -103,6 +108,26 @@ func validateJobDefinitions(settings *Settings) error {
 		}
 	}
 
+	return nil
+}
+
+// checkRequiredParamsMapped applies only to an explicit parameters mapping:
+// without one the Job's Inputs fill the params by name, and those are not
+// known until the Job is pushed.
+func checkRequiredParamsMapped(settings *Settings, def JobDefinition) error {
+	if len(def.Parameters) == 0 {
+		return nil
+	}
+	wf, err := settings.GetWorkflow(def.Workflow)
+	if err != nil {
+		return err
+	}
+	for _, param := range wf.Parameters {
+		if _, mapped := def.Parameters[param.Name]; mapped || !param.Required || param.Default != nil {
+			continue
+		}
+		return fmt.Errorf("parameters: workflow %q requires parameter %q, which is not mapped", wf.Id, param.Name)
+	}
 	return nil
 }
 

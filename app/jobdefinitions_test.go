@@ -260,3 +260,54 @@ jobs:
 		}
 	}
 }
+
+const workflowWithRequiredParams = `
+packages:
+  - id: foo
+    type: GIT
+    url: https://example.com/foo.git
+
+workflows:
+  - id: needs-params
+    parameters:
+      - name: antrag
+        type: string
+        required: true
+      - name: stage
+        type: string
+        required: true
+        default: prod
+    steps: []
+`
+
+func TestLoadSettings_RejectsExplicitParametersMissingARequiredParam(t *testing.T) {
+	path := writeConfig(t, workflowWithRequiredParams+`
+jobs:
+  - kind: transaction
+    workflow: needs-params
+    parameters:
+      unrelated: value
+`)
+	_, err := LoadSettings(path)
+	want := `jobs[0] (transaction): parameters: workflow "needs-params" requires parameter "antrag", which is not mapped`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestLoadSettings_AcceptsRequiredParamsMappedDefaultedOrLeftToInputs(t *testing.T) {
+	for name, jobs := range map[string]string{
+		"mapped": `
+    parameters:
+      antrag: ${parent.inputs.antrag}`,
+		"left to inputs": "",
+	} {
+		path := writeConfig(t, workflowWithRequiredParams+`
+jobs:
+  - kind: transaction
+    workflow: needs-params`+jobs+"\n")
+		if _, err := LoadSettings(path); err != nil {
+			t.Errorf("%s: LoadSettings: %v", name, err)
+		}
+	}
+}
