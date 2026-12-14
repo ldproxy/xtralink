@@ -32,9 +32,7 @@ workflows:
         format: json
         content: ${parameters.eingaben}
       - action: cmd:exec
-        cmd: nba-cli deliver profile update --base data -i ${outputs.eingaben.path}
-        # since 2026-12-14, pkg:write_file outputs the path relative to the package,
-        # so the command has to resolve it against the package's mirror
+        cmd: nba-cli deliver profile update --base data -i ${outputs.eingaben.localPath}
 
   - id: nba-quittierung
     steps:

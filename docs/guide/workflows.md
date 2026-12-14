@@ -458,7 +458,8 @@ Writes a file into a package's mirror.
 - `path` (required). Missing directories are created; an existing file is overwritten.
 - `content` (required).
 - `format` (optional): `json` or `yaml`.
-- Outputs: `path`, the path written, relative to the package (cleaned: `./a//b/../c.txt` gives `a/c.txt`).
+- Outputs: `path`, the path written, relative to the package (cleaned: `./a//b/../c.txt` gives
+  `a/c.txt`), for later `pkg:*` steps; `localPath`, the absolute path of the file, for `cmd:exec`.
 
 Without `format`, `content` must be text, a number or a boolean. With `format: json` or
 `format: yaml`, any value is serialized as a whole, with sorted keys (JSON: two-space indentation,

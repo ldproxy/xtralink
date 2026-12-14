@@ -31,7 +31,11 @@ func TestWriteFileAction_WritesContentIntoTheMirror(t *testing.T) {
 	if len(result.Outputs) != 1 || result.Outputs[0]["path"] != "manifest.txt" {
 		t.Errorf("outputs = %+v, want path manifest.txt", result.Outputs)
 	}
-	assertFileContent(t, filepath.Join(foo.ResolvedLocalPath, "manifest.txt"), "one\ntwo\n")
+	localPath, _ := result.Outputs[0]["localPath"].(string)
+	if !filepath.IsAbs(localPath) {
+		t.Errorf("localPath = %q, want an absolute path", localPath)
+	}
+	assertFileContent(t, localPath, "one\ntwo\n")
 }
 
 func TestWriteFileAction_CreatesMissingParentDirectories(t *testing.T) {
