@@ -2,8 +2,10 @@ package workflows
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -793,5 +795,77 @@ func TestWorkflowJobProcessor_MappingsTakeExpressions(t *testing.T) {
 	}
 	if outs["wanted"] != "fallback" {
 		t.Errorf("Outputs[wanted] = %+v, want fallback", outs["wanted"])
+	}
+}
+
+// The example of docs/specs/pkg-file-content.md: a job hands its inputs to
+// a command as a file. ${parent.inputs} is a whole-value placeholder, so
+// the map arrives as it is, and an input the job was not given is not in
+// it.
+func TestWorkflowJobProcessor_WritesTheJobInputsAsJSON(t *testing.T) {
+	config := `
+settings:
+  targetDir: ` + t.TempDir() + `
+packages:
+  - id: internal
+    type: FS
+    url: ` + t.TempDir() + `
+
+workflows:
+  - id: nba-profil-aendern
+    parameters:
+      - { name: antragsnummer, required: true }
+      - { name: eingaben, required: true }
+    steps:
+      - action: pkg:pull
+        pkg: internal
+      - id: eingaben
+        action: pkg:write_file
+        pkg: internal
+        path: ${parameters.antragsnummer}/eingaben.json
+        format: json
+        content: ${parameters.eingaben}
+
+jobs:
+  - kind: step-a
+    workflow: nba-profil-aendern
+    parameters:
+      antragsnummer: ${parent.inputs.antragsnummer}
+      eingaben: ${parent.inputs}
+`
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+	settings, err := app.LoadSettings(configPath)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	backend := jobs.NewMemoryBackend()
+	appCtx := &app.AppContext{
+		Logger:   zerolog.Nop(),
+		Settings: settings,
+		Drivers:  drivers.NewFactory(),
+		Jobs:     backend,
+		Locks:    lock.NoopLocker{},
+	}
+
+	job := jobs.NewJob("job-1", "pipeline", 1000, "", map[string]any{
+		"antragsnummer": "A-1",
+		"profil":        map[string]any{"name": `"Nord"`},
+	})
+	runOnePartialJob(t, appCtx, backend, job)
+
+	written, err := os.ReadFile(filepath.Join(settings.Packages[0].ResolvedLocalPath, "A-1", "eingaben.json"))
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var eingaben map[string]any
+	if err := json.Unmarshal(written, &eingaben); err != nil {
+		t.Fatalf("Unmarshal: %v\n%s", err, written)
+	}
+	want := map[string]any{"antragsnummer": "A-1", "profil": map[string]any{"name": `"Nord"`}}
+	if !reflect.DeepEqual(eingaben, want) {
+		t.Errorf("eingaben.json = %s, want exactly the given inputs %v", written, want)
 	}
 }
