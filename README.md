@@ -345,6 +345,22 @@ The package must have been pulled first.
 xtralink pkg push inbox
 ```
 
+## Workflow file actions
+
+Workflow steps read and write files in a package's local mirror; the package must have been
+pulled first, and `path` must stay inside the mirror.
+
+- `pkg:write_file` (`pkg`, `path`, `content`, optional `format`) writes `content` to `path` in an
+  FS/S3 package and outputs `path`. Without `format`, `content` must be text, a number or a
+  boolean. With `format: json` or `format: yml`, any value is serialized as a whole, with sorted
+  keys (JSON: two-space indentation, no HTML escaping, trailing newline). A whole-value placeholder
+  keeps its type, so `content: ${parameters.eingaben}` writes that map; an input that was not given
+  is not in it.
+- `pkg:read_json` (`pkg`, `path`) reads a JSON object and outputs its fields.
+- `pkg:read_file` (`pkg`, `path`, optional `maxSize` in bytes, default 1048576) reads a UTF-8 text
+  file from any package type and outputs it as `content`. A larger file, invalid UTF-8 or a missing
+  file fails the step; a leading BOM is dropped, line endings are kept.
+
 ## Publish command (`publish`)
 
 `publish` builds an OCI image from the local mirrors of packages and pushes it to the publication's

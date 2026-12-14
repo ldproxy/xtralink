@@ -31,6 +31,7 @@ func NewRegistry(appCtx *app.AppContext) *workflows.Registry {
 	registry.Register(&actions.PushAction{AppCtx: appCtx})
 	registry.Register(&actions.WriteFileAction{AppCtx: appCtx})
 	registry.Register(&actions.ReadJSONAction{AppCtx: appCtx})
+	registry.Register(&actions.ReadFileAction{AppCtx: appCtx})
 	registry.Register(&actions.CmdExecAction{})
 	registry.Register(&actions.UUIDGenAction{})
 	registry.Register(&actions.SemverCompareAction{})
@@ -105,7 +106,8 @@ func ParseOverrides(raw []string) (map[string]string, error) {
 // in turn needs *app.AppContext - an import cycle from app/settings.go):
 // every Step's action must be registered, and pkg/from/to must reference an
 // existing package - pkg:mv_file's from/to, pkg:cp_file's to and
-// pkg:push's pkg additionally must be FS/S3. Template-valued params (containing "${") are skipped -
+// pkg:push's pkg additionally must be FS/S3, and pkg:write_file's format and
+// pkg:read_file's maxSize must be usable. Template-valued params (containing "${") are skipped -
 // their actual value is only known once earlier Steps have run.
 func Validate(appCtx *app.AppContext, wf workflows.Workflow, registry *workflows.Registry) error {
 	if err := validateSteps(appCtx, wf.Steps, registry, "step"); err != nil {
@@ -160,8 +162,22 @@ func validateSteps(appCtx *app.AppContext, steps []workflows.Step, registry *wor
 			if err := validateSyncBackPackageRef(appCtx, step.Params, "to"); err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
-		case "pkg:push", "pkg:write_file":
+		case "pkg:read_file":
+			if err := validatePackageRef(appCtx, step.Params, "pkg"); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+			if err := validateMaxReadSize(step.Params); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+		case "pkg:push":
 			if err := validateSyncBackPackageRef(appCtx, step.Params, "pkg"); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+		case "pkg:write_file":
+			if err := validateSyncBackPackageRef(appCtx, step.Params, "pkg"); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+			if err := validateFileFormat(step.Params); err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
 		case "job:push":
@@ -283,6 +299,22 @@ func validateFlowFail(step workflows.Step) error {
 		return fmt.Errorf("retry_policy is not allowed on flow:fail, it always ends the run")
 	}
 	return nil
+}
+
+func validateFileFormat(params map[string]any) error {
+	format, ok := params["format"]
+	if !ok || isTemplate(format) {
+		return nil
+	}
+	return actions.CheckFileFormat(format)
+}
+
+func validateMaxReadSize(params map[string]any) error {
+	if isTemplate(params["maxSize"]) {
+		return nil
+	}
+	_, err := actions.MaxReadSize(params)
+	return err
 }
 
 func validatePackageRef(appCtx *app.AppContext, params map[string]any, key string) error {

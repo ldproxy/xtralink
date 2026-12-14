@@ -1088,3 +1088,40 @@ workflows:
 		}
 	}
 }
+
+func TestValidate_ChecksFileFormatAndMaxSize(t *testing.T) {
+	appCtx := &app.AppContext{Settings: &app.Settings{Packages: []app.Package{{Id: "foo", Type: "FS"}}}}
+	cases := map[string]struct {
+		step workflows.Step
+		want string
+	}{
+		"unknown format": {
+			workflows.Step{Action: "pkg:write_file", Params: map[string]any{"pkg": "foo", "path": "a", "content": "x", "format": "xml"}},
+			"format: must be one of json, yml",
+		},
+		"bad maxSize": {
+			workflows.Step{Action: "pkg:read_file", Params: map[string]any{"pkg": "foo", "path": "a", "maxSize": 0}},
+			"maxSize: must be a positive integer",
+		},
+		"unknown package": {
+			workflows.Step{Action: "pkg:read_file", Params: map[string]any{"pkg": "bar", "path": "a"}},
+			`unknown package "bar"`,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			wf := workflows.Workflow{Id: "wf", Steps: []workflows.Step{c.step}}
+			if err := Validate(appCtx, wf, NewRegistry(appCtx)); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want one containing %q", err, c.want)
+			}
+		})
+	}
+
+	templated := workflows.Workflow{Id: "wf", Steps: []workflows.Step{
+		{Action: "pkg:write_file", Params: map[string]any{"pkg": "foo", "path": "a", "content": "x", "format": "${parameters.format}"}},
+		{Action: "pkg:read_file", Params: map[string]any{"pkg": "foo", "path": "a", "maxSize": "${parameters.limit}"}},
+	}}
+	if err := Validate(appCtx, templated, NewRegistry(appCtx)); err != nil {
+		t.Errorf("templated format and maxSize: %v", err)
+	}
+}
