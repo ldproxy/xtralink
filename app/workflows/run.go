@@ -35,6 +35,7 @@ func NewRegistry(appCtx *app.AppContext) *workflows.Registry {
 	registry.Register(&actions.UUIDGenAction{})
 	registry.Register(&actions.SemverCompareAction{})
 	registry.Register(&actions.OutputsSetAction{})
+	registry.Register(&actions.FlowFailAction{})
 	return registry
 }
 
@@ -171,6 +172,10 @@ func validateSteps(appCtx *app.AppContext, steps []workflows.Step, registry *wor
 			if err := validateOutputsSet(step.Params); err != nil {
 				return fmt.Errorf("%s: %w", where, err)
 			}
+		case "flow:fail":
+			if err := validateFlowFail(step); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
 		}
 	}
 	return nil
@@ -264,6 +269,18 @@ func validateOutputsSet(params map[string]any) error {
 		if workflows.IsReservedOutput(name) {
 			return fmt.Errorf("%q: output names starting with \"_\" are reserved", name)
 		}
+	}
+	return nil
+}
+
+// validateFlowFail refuses what would keep a flow:fail step from ending
+// the run: it exists to do exactly that, and a retry only delays it.
+func validateFlowFail(step workflows.Step) error {
+	if step.ContinueOnError != nil {
+		return fmt.Errorf("continue_on_error is not allowed on flow:fail, it always ends the run")
+	}
+	if step.RetryPolicy != nil {
+		return fmt.Errorf("retry_policy is not allowed on flow:fail, it always ends the run")
 	}
 	return nil
 }

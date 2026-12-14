@@ -1,9 +1,12 @@
 package workflows
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/rs/zerolog"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/jobs"
@@ -56,7 +59,7 @@ func WorkflowJobProcessor(appCtx *app.AppContext, kind string) (*jobs.JobProcess
 		logger := appCtx.Logger.With().Str("workflow", wf.Id).Str("job", job.Id).Logger()
 		leaves, err := workflows.RunWithResults(*wf, registry, vars, logger)
 		if err != nil {
-			return model.Error(fmt.Sprintf("workflow %q failed: %v", wf.Id, err))
+			return failedResult(backend, job, wf.Id, err, logger)
 		}
 		// A job-wrapped Workflow is expected to complete linearly - a
 		// workflow step that forks (pkg:find_each and the like) would
@@ -84,6 +87,25 @@ func WorkflowJobProcessor(appCtx *app.AppContext, kind string) (*jobs.JobProcess
 
 		return model.Success()
 	}}, nil
+}
+
+// failedResult is the JobResult for a workflow that failed. A structured
+// flow:fail (s. workflows.Failure) is written as the Job output "failure"
+// and its detail alone becomes the Job's error, since that is what the
+// caller is shown; the full error, with the step that failed, goes to the
+// log instead.
+func failedResult(backend jobs.Backend, job *model.Job, workflowId string, err error, logger zerolog.Logger) model.JobResult {
+	var failure workflows.Failure
+	if !errors.As(err, &failure) || failure.Status == 0 {
+		return model.Error(fmt.Sprintf("workflow %q failed: %v", workflowId, err))
+	}
+
+	output := jobs.FailureOutput(failure.Status, failure.Type, failure.Detail)
+	if setErr := backend.SetOutput(job.Id, "failure", output); setErr != nil {
+		return model.Error(fmt.Sprintf("workflow %q failed: %v (writing the failure output: %v)", workflowId, err, setErr))
+	}
+	logger.Info().Err(err).Int("status", failure.Status).Msg("workflow failed with a structured failure")
+	return model.Error(failure.Detail)
 }
 
 // resolveParams implements the two input-mapping modes from the concept:

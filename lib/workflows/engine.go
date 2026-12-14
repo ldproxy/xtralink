@@ -277,6 +277,11 @@ func (r *runner) run(action Action, params map[string]any, policy *RetryPolicy, 
 		if err == nil {
 			return result, nil
 		}
+		// A workflow's defaults.retry_policy reaches flow:fail too, and
+		// asking again only delays the same answer.
+		if errors.As(err, new(Failure)) {
+			return result, err
+		}
 	}
 	if attempts > 1 {
 		return result, fmt.Errorf("after %d attempts: %w", attempts, err)
