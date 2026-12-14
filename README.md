@@ -263,6 +263,37 @@ xtralink pkg inspect bplan
   - source classes currently include `GPKG`, `PGIS/DUMP`, and `PGIS/REF`
   - when resolving data-source related values from YAML, substitution defaults are used if available
 
+## Workflow action `flow:fail`
+
+`flow:fail` ends a workflow run with a failure. Its parameters are `status` (optional), `type`
+(optional) and `detail`. A `status` of 400-499 (an integer, or a string of digits) together with
+a `detail` makes it a structured failure: a job running the workflow gets the output
+`failure` = `{status, type, detail}`, and `detail` alone as its error. Anything else is an
+ordinary failure. `continue_on_error` and `retry_policy` are not allowed on it.
+
+```yaml
+workflows:
+  - id: nba-lieferung-planen
+    steps:
+      - id: plan
+        action: cmd:exec
+        continue_on_error: true
+        cmd: nba-cli deliver plan --base data -p ${parameters.antragsnummer}
+      - id: abbruch
+        if: ${!outputs.plan._ok}
+        action: flow:fail
+        status: ${outputs.plan.failureStatus ?? null}
+        type: ${outputs.plan.failureType ?? null}
+        detail: ${outputs.plan.failureDetail ?? outputs.plan._error}
+```
+
+```sh
+# nba-cli, on a refusal
+echo "failureStatus=409" >> "$XTRALINK_OUTPUTS"
+echo "failureDetail=angehalten: letzte Lieferung nicht quittiert" >> "$XTRALINK_OUTPUTS"
+exit 3
+```
+
 ## Validate command (`validate`)
 
 Checks the config without changing anything: that it loads, that every

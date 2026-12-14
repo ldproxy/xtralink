@@ -65,6 +65,8 @@ jobs:
 10. Without it, failures behave as today.
 11. Parameter resolution errors (e.g. a typo in a template path) are not caught by `continue_on_error`; they are config errors and fail the run.
 
+To end the run with a structured failure after a step failed under `continue_on_error`, use `flow:fail` (s. [flow-fail.md](flow-fail.md)).
+
 ### Template expressions
 
 12. Inside `${...}` the grammar is: dotted paths, quoted strings (`'…'` or `"…"`, backslash escapes the quote and itself), `true`, `false`, `null`, `!x`, `a ?? b`, `c ? a : b`, and parentheses. Precedence from tight to loose: `!`, `??`, `?:` (right-associative, so `a ? b : c ? d : e` nests in the else branch). No comparisons or arithmetic; those belong in actions like `semver:compare`.
