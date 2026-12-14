@@ -27,7 +27,7 @@ import (
 // file nobody ever sees. Nothing is synced back here either - a workflow
 // adds a pkg:push step for that.
 //
-// With "format" (json or yml), content is serialized as a whole, whatever
+// With "format" (json or yaml), content is serialized as a whole, whatever
 // its type: that is how a workflow hands structured values - a process's
 // inputs, say - to a command, without composing JSON in a template string
 // that breaks on the first quote.
@@ -83,7 +83,7 @@ func (a *WriteFileAction) Run(ctx *workflows.StepContext) (workflows.StepResult,
 }
 
 // FileFormats are the values pkg:write_file's "format" accepts.
-var FileFormats = []string{"json", "yml"}
+var FileFormats = []string{"json", "yaml"}
 
 // fileContent reads the "content" parameter, serialized per "format" if
 // one is given.
@@ -122,7 +122,7 @@ func plainContent(raw any) (string, error) {
 	case int, int64, float64, bool:
 		return fmt.Sprint(value), nil
 	default:
-		return "", fmt.Errorf("content: must be text, a number or a boolean, got %T; set format to json or yml to write it structured", raw)
+		return "", fmt.Errorf("content: must be text, a number or a boolean, got %T; set format to json or yaml to write it structured", raw)
 	}
 }
 
@@ -141,7 +141,7 @@ func formattedContent(content any, format string) (string, error) {
 		if err := encoder.Encode(content); err != nil {
 			return "", fmt.Errorf("content: %w", err)
 		}
-	case "yml":
+	case "yaml":
 		encoder := yaml.NewEncoder(&buf)
 		encoder.SetIndent(2)
 		if err := encoder.Encode(wholeFloatsAsIntegers(content)); err != nil {

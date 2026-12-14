@@ -352,7 +352,7 @@ pulled first, and `path` must stay inside the mirror.
 
 - `pkg:write_file` (`pkg`, `path`, `content`, optional `format`) writes `content` to `path` in an
   FS/S3 package and outputs `path`. Without `format`, `content` must be text, a number or a
-  boolean. With `format: json` or `format: yml`, any value is serialized as a whole, with sorted
+  boolean. With `format: json` or `format: yaml`, any value is serialized as a whole, with sorted
   keys (JSON: two-space indentation, no HTML escaping, trailing newline). A whole-value placeholder
   keeps its type, so `content: ${parameters.eingaben}` writes that map; an input that was not given
   is not in it.

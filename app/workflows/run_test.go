@@ -1097,7 +1097,7 @@ func TestValidate_ChecksFileFormatAndMaxSize(t *testing.T) {
 	}{
 		"unknown format": {
 			workflows.Step{Action: "pkg:write_file", Params: map[string]any{"pkg": "foo", "path": "a", "content": "x", "format": "xml"}},
-			"format: must be one of json, yml",
+			"format: must be one of json, yaml",
 		},
 		"bad maxSize": {
 			workflows.Step{Action: "pkg:read_file", Params: map[string]any{"pkg": "foo", "path": "a", "maxSize": 0}},

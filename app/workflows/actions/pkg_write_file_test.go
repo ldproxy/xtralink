@@ -249,8 +249,8 @@ func TestWriteFileAction_FormatJSONRoundTrips(t *testing.T) {
 	}
 }
 
-func TestWriteFileAction_FormatYmlRoundTrips(t *testing.T) {
-	written := writeStructured(t, "yml", structuredContent())
+func TestWriteFileAction_FormatYamlRoundTrips(t *testing.T) {
+	written := writeStructured(t, "yaml", structuredContent())
 
 	var decoded map[string]any
 	if err := yaml.Unmarshal([]byte(written), &decoded); err != nil {
@@ -289,13 +289,13 @@ func TestWriteFileAction_UnknownFormatIsError(t *testing.T) {
 	_, err := action.Run(&workflows.StepContext{Params: map[string]any{
 		"pkg": "foo", "path": "a.xml", "format": "xml", "content": "x",
 	}})
-	if err == nil || !strings.Contains(err.Error(), "json, yml") {
+	if err == nil || !strings.Contains(err.Error(), "json, yaml") {
 		t.Errorf("err = %v, want an error naming the allowed formats", err)
 	}
 }
 
-func TestWriteFileAction_FormatYmlWritesWholeNumbersAsIntegers(t *testing.T) {
-	written := writeStructured(t, "yml", map[string]any{
+func TestWriteFileAction_FormatYamlWritesWholeNumbersAsIntegers(t *testing.T) {
+	written := writeStructured(t, "yaml", map[string]any{
 		"flaeche": float64(1000000),
 		"liste":   []any{float64(2000000)},
 		"anteil":  0.5,
