@@ -23,8 +23,9 @@ func TestGetKind_ReturnsTheRegisteredEntry(t *testing.T) {
 
 func TestListKinds_SortsAndFillsUnsetFieldsWithADash(t *testing.T) {
 	exclusive := true
+	exclusiveKey := "data-store"
 	backend := &fakeBackend{}
-	_ = backend.RegisterKind("upgrade", jobs.KindDefaults{Partials: []string{"upgrade"}, Exclusive: &exclusive, CarryOutputs: &[]string{"tried", "applied"}})
+	_ = backend.RegisterKind("upgrade", jobs.KindDefaults{Partials: []string{"upgrade"}, Exclusive: &exclusive, CarryOutputs: &[]string{"tried", "applied"}, ExclusiveKey: &exclusiveKey})
 	_ = backend.RegisterKind("sync", jobs.KindDefaults{Partials: []string{"sync"}})
 
 	views, err := ListKinds(&app.AppContext{Jobs: backend})
@@ -32,8 +33,8 @@ func TestListKinds_SortsAndFillsUnsetFieldsWithADash(t *testing.T) {
 		t.Fatalf("ListKinds: %v", err)
 	}
 	want := []KindView{
-		{Kind: "sync", Partials: "sync", Exclusive: "-", OnConflict: "-", CarryOutputs: "-"},
-		{Kind: "upgrade", Partials: "upgrade", Exclusive: "true", OnConflict: "-", CarryOutputs: "tried,applied"},
+		{Kind: "sync", Partials: "sync", Exclusive: "-", OnConflict: "-", CarryOutputs: "-", ExclusiveKey: "-"},
+		{Kind: "upgrade", Partials: "upgrade", Exclusive: "true", OnConflict: "-", CarryOutputs: "tried,applied", ExclusiveKey: "data-store"},
 	}
 	if !slices.Equal(views, want) {
 		t.Errorf("ListKinds = %+v, want %+v", views, want)

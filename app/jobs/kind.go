@@ -26,6 +26,7 @@ type KindView struct {
 	Exclusive    string
 	OnConflict   string
 	CarryOutputs string
+	ExclusiveKey string
 }
 
 // ListKinds returns every kind a processor registered, sorted by kind.
@@ -38,7 +39,7 @@ func ListKinds(appCtx *app.AppContext) ([]KindView, error) {
 
 	views := make([]KindView, 0, len(kinds))
 	for kind, defaults := range kinds {
-		view := KindView{Kind: kind, Partials: joinedOrDash(defaults.Partials), Exclusive: "-", OnConflict: "-", CarryOutputs: "-"}
+		view := KindView{Kind: kind, Partials: joinedOrDash(defaults.Partials), Exclusive: "-", OnConflict: "-", CarryOutputs: "-", ExclusiveKey: "-"}
 		if defaults.Exclusive != nil {
 			view.Exclusive = fmt.Sprint(*defaults.Exclusive)
 		}
@@ -47,6 +48,9 @@ func ListKinds(appCtx *app.AppContext) ([]KindView, error) {
 		}
 		if defaults.CarryOutputs != nil {
 			view.CarryOutputs = joinedOrDash(*defaults.CarryOutputs)
+		}
+		if defaults.ExclusiveKey != nil && *defaults.ExclusiveKey != "" {
+			view.ExclusiveKey = *defaults.ExclusiveKey
 		}
 		views = append(views, view)
 	}

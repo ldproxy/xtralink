@@ -158,7 +158,7 @@ func (c *JobStateResetCmd) Run(appCtx *app.AppContext) error {
 
 type JobKindCmd struct {
 	Get  JobKindGetCmd  `cmd:"" help:"Print the registered defaults of a kind as JSON (null if no processor has registered it)"`
-	List JobKindListCmd `cmd:"" help:"List every registered kind: partials, exclusive, onConflict, carryOutputs"`
+	List JobKindListCmd `cmd:"" help:"List every registered kind: partials, exclusive, onConflict, carryOutputs, exclusiveKey"`
 }
 
 type JobKindListCmd struct{}
@@ -171,7 +171,7 @@ func (c *JobKindListCmd) Run(appCtx *app.AppContext) error {
 	}
 
 	for _, v := range views {
-		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", v.Kind, v.Partials, v.Exclusive, v.OnConflict, v.CarryOutputs)
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", v.Kind, v.Partials, v.Exclusive, v.OnConflict, v.CarryOutputs, v.ExclusiveKey)
 	}
 	return nil
 }
