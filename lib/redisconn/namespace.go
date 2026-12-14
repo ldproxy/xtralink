@@ -12,10 +12,15 @@ import "os"
 // find them all on one node.
 func Namespace(cluster string) string {
 	if cluster == "" {
-		cluster, _ = os.Hostname()
-	}
-	if cluster == "" {
-		cluster = "default"
+		cluster = DefaultCluster()
 	}
 	return "xtralink:{" + cluster + "}:"
+}
+
+// DefaultCluster is the cluster of an instance that sets none.
+func DefaultCluster() string {
+	if hostname, _ := os.Hostname(); hostname != "" {
+		return hostname
+	}
+	return "default"
 }

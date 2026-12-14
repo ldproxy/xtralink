@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -83,4 +84,23 @@ func captureStdStreams(t *testing.T, run func()) (stdout, stderr string) {
 	outBytes, _ := os.ReadFile(out.Name())
 	errBytes, _ := os.ReadFile(errOut.Name())
 	return string(outBytes), string(errBytes)
+}
+
+func TestWarnIfClusterDefaults_NamesTheHostname(t *testing.T) {
+	var logged bytes.Buffer
+	warnIfClusterDefaults(zerolog.New(&logged), GeneralConfig{})
+
+	want := "settings.cluster is not set, so it defaults to the hostname " + redisconn.DefaultCluster() + "; processes on other hosts won't share jobs or locks"
+	if !strings.Contains(logged.String(), want) || !strings.Contains(logged.String(), `"level":"warn"`) {
+		t.Errorf("logged %q, want a warning %q", logged.String(), want)
+	}
+}
+
+func TestWarnIfClusterDefaults_SilentWithACluster(t *testing.T) {
+	var logged bytes.Buffer
+	warnIfClusterDefaults(zerolog.New(&logged), GeneralConfig{Cluster: "prod"})
+
+	if logged.Len() != 0 {
+		t.Errorf("logged %q, want nothing when settings.cluster is set", logged.String())
+	}
 }

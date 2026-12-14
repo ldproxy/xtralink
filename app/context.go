@@ -9,6 +9,7 @@ import (
 	"github.com/ldproxy/xtralink/lib/drivers"
 	"github.com/ldproxy/xtralink/lib/jobs"
 	"github.com/ldproxy/xtralink/lib/lock"
+	"github.com/ldproxy/xtralink/lib/redisconn"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
 )
@@ -63,11 +64,22 @@ func NewAppContext(name string, version string, verbosity uint, settings *Settin
 	var redisClient redis.UniversalClient
 	if settings != nil && settings.General.Redis.IsConfigured() {
 		redisClient = settings.General.Redis.NewClient()
+		warnIfClusterDefaults(logger, settings.General)
 	}
 	c.Jobs = newJobsBackend(settings, redisClient, logger.With().Str("component", "jobs").Logger())
 	c.Locks = newLocker(settings, redisClient)
 
 	return &c
+}
+
+// warnIfClusterDefaults says when the cluster falls back to the hostname,
+// since processes on different hosts then silently stop sharing state.
+func warnIfClusterDefaults(logger zerolog.Logger, general GeneralConfig) {
+	if general.Cluster != "" {
+		return
+	}
+	cluster := redisconn.DefaultCluster()
+	logger.Warn().Str("cluster", cluster).Msgf("settings.cluster is not set, so it defaults to the hostname %s; processes on other hosts won't share jobs or locks", cluster)
 }
 
 // newJobsBackend picks the job queue backend from Settings.General.Queue -
