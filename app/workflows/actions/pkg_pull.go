@@ -8,10 +8,10 @@ import (
 	"github.com/ldproxy/xtralink/lib/workflows"
 )
 
-// PullAction implements "pkg:pull": explicitly pulls a package's remote into
-// its local mirror and exposes the resulting local path as an output, for
-// steps that need the path without also matching a file (pkg:find_any/
-// pkg:find_each already pull implicitly as part of finding).
+// PullAction implements "pkg:pull": pulls a package's remote into its local
+// mirror and exposes the resulting local path as an output. Nothing else
+// pulls: pkg:find_any, pkg:find_each and the other pkg:* steps require an
+// existing mirror, so a workflow puts a pkg:pull step before them.
 type PullAction struct {
 	AppCtx *app.AppContext
 }
