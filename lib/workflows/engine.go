@@ -32,6 +32,15 @@ func Run(workflow Workflow, registry *Registry, vars map[string]any, logger zero
 // template expression against the workflow's own final outputs once it
 // finishes - Run's plain error-only result can't answer that.
 func RunWithResults(workflow Workflow, registry *Registry, vars map[string]any, logger zerolog.Logger) ([]map[string]any, error) {
+	leaves, _, err := RunWithHalts(workflow, registry, vars, logger)
+	return leaves, err
+}
+
+// RunWithHalts behaves exactly like RunWithResults, but additionally
+// returns the id of every Step that halted its branch (s. Halt), in the
+// order they ran - so a caller left with no leaves can say where the run
+// stopped rather than only that it did.
+func RunWithHalts(workflow Workflow, registry *Registry, vars map[string]any, logger zerolog.Logger) (leaves []map[string]any, halted []string, err error) {
 	vars = cloneTopLevel(vars)
 	vars["env"] = EnvVars()
 	seeded := cloneTopLevel(vars)
@@ -41,18 +50,16 @@ func RunWithResults(workflow Workflow, registry *Registry, vars map[string]any, 
 	r := &runner{defaults: workflow.Defaults, registry: registry, logger: logger}
 
 	leaves, runErr := r.from(workflow.Steps, 0, seeded)
+	halted = r.halted
 
 	// The run's own error outranks anything the handlers report: it is what
 	// actually went wrong, and a handler failing on top of it must not
 	// replace it (s. runHandlers). errors.Join keeps both, the run's first.
 	handlerErr := r.runHandlers(workflow.Handlers, vars, runErr)
 	if runErr != nil {
-		return nil, errors.Join(runErr, handlerErr)
+		return nil, halted, errors.Join(runErr, handlerErr)
 	}
-	if handlerErr != nil {
-		return leaves, handlerErr
-	}
-	return leaves, nil
+	return leaves, halted, handlerErr
 }
 
 // runHandlers runs the Workflow's handler steps for the outcome runErr
@@ -144,6 +151,7 @@ type runner struct {
 	defaults *Defaults
 	registry *Registry
 	logger   zerolog.Logger
+	halted   []string
 }
 
 // from recursively executes steps[index:] against vars, returning the
@@ -164,6 +172,10 @@ func (r *runner) from(steps []Step, index int, vars map[string]any) ([]map[strin
 	outputSets, err := r.outcome(step, stepLogger, vars, index)
 	if err != nil {
 		return nil, &StepError{Index: index, StepId: stepId, Action: step.Action, Err: err}
+	}
+	if len(outputSets) == 0 {
+		stepLogger.Debug().Msg("branch halted")
+		r.halted = append(r.halted, stepId)
 	}
 
 	var leaves []map[string]any

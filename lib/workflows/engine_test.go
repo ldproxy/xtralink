@@ -385,3 +385,23 @@ func TestRunWithResults_ForkingWorkflowReturnsOneLeafPerBranch(t *testing.T) {
 		t.Errorf("expected leaves for both a.zip and b.zip, got %v", seen)
 	}
 }
+
+func TestRunWithHalts_NamesTheStepThatHalted(t *testing.T) {
+	registry := NewRegistry()
+	registry.Register(&funcAction{actionType: "find", run: func(ctx *StepContext) (StepResult, error) {
+		return Halt(), nil
+	}})
+
+	wf := Workflow{Steps: []Step{{Id: "input", Action: "find"}, {Action: "find"}}}
+
+	leaves, halted, err := RunWithHalts(wf, registry, map[string]any{}, zerolog.Nop())
+	if err != nil {
+		t.Fatalf("RunWithHalts: %v", err)
+	}
+	if len(leaves) != 0 {
+		t.Errorf("expected no leaves, got %d", len(leaves))
+	}
+	if len(halted) != 1 || halted[0] != "input" {
+		t.Errorf("halted = %v, want [input]", halted)
+	}
+}

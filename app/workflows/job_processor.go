@@ -57,17 +57,17 @@ func WorkflowJobProcessor(appCtx *app.AppContext, kind string) (*jobs.JobProcess
 			"parameters": params,
 		}
 		logger := appCtx.Logger.With().Str("workflow", wf.Id).Str("job", job.Id).Logger()
-		leaves, err := workflows.RunWithResults(*wf, registry, vars, logger)
+		leaves, halted, err := workflows.RunWithHalts(*wf, registry, vars, logger)
 		if err != nil {
 			return failedResult(backend, job, wf.Id, err, logger)
 		}
-		// A job-wrapped Workflow is expected to complete linearly - a
-		// workflow step that forks (pkg:find_each and the like) would
-		// produce more than one
-		// result here, and there's no defined way to pick "the" one for the
-		// outputs mapping below, so treat it as a configuration error rather
-		// than silently guessing.
-		if len(leaves) != 1 {
+		// The outputs mapping below needs exactly one finished run to
+		// resolve against: a halt leaves none, and a fork (pkg:find_each and
+		// the like) leaves several with no defined way to pick "the" one.
+		switch {
+		case len(leaves) == 0:
+			return model.Error(fmt.Sprintf("workflow %q halted without a result at step %q", wf.Id, halted[0]))
+		case len(leaves) > 1:
 			return model.Error(fmt.Sprintf(
 				"workflow %q produced %d parallel results, expected exactly 1 - job-wrapped workflows must not fork", wf.Id, len(leaves)))
 		}

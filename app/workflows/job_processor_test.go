@@ -869,3 +869,51 @@ jobs:
 		t.Errorf("eingaben.json = %s, want exactly the given inputs %v", written, want)
 	}
 }
+
+func TestWorkflowJobProcessor_HaltingWorkflowNamesTheStep(t *testing.T) {
+	config := `
+settings:
+  targetDir: ` + t.TempDir() + `
+packages:
+  - id: foo
+    type: FS
+    url: ` + t.TempDir() + `
+
+workflows:
+  - id: finds-nothing
+    steps:
+      - action: pkg:pull
+        pkg: foo
+      - id: found
+        action: pkg:find_any
+        pkg: foo
+        path: "*.zip"
+
+jobs:
+  - kind: step-a
+    workflow: finds-nothing
+`
+	configPath := filepath.Join(t.TempDir(), ".xtralink.yml")
+	if err := os.WriteFile(configPath, []byte(config), 0o644); err != nil {
+		t.Fatalf("WriteFile config: %v", err)
+	}
+	settings, err := app.LoadSettings(configPath)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	backend := jobs.NewMemoryBackend()
+	appCtx := &app.AppContext{
+		Logger:   zerolog.Nop(),
+		Settings: settings,
+		Drivers:  drivers.NewFactory(),
+		Jobs:     backend,
+		Locks:    lock.NoopLocker{},
+	}
+
+	result, _ := processOnce(t, appCtx, backend)
+
+	want := `workflow "finds-nothing" halted without a result at step "found"`
+	if !result.IsFailure() || len(result.Messages) != 1 || result.Messages[0] != want {
+		t.Errorf("result = %+v, want a failure %q", result, want)
+	}
+}
