@@ -15,7 +15,8 @@ import (
 
 // RemoteBackend is a Backend that calls an RPCHandler at URL, so a Runner
 // can execute PartialJobs of a queue owned by another process. Calls the
-// handler does not expose (s. rpcMethods) fail with "method not found".
+// handler does not expose (s. rpcMethods) fail with "method not found",
+// except the admin calls, which fail before calling (s. ownerOnly).
 type RemoteBackend struct {
 	URL    string
 	Client *http.Client
@@ -64,8 +65,7 @@ func (b *RemoteBackend) DoneJob(jobID string) error {
 }
 
 func (b *RemoteBackend) Cancel(jobID string) (bool, error) {
-	var cancelled bool
-	return cancelled, b.call("Cancel", &cancelled, jobID)
+	return false, ownerOnly("Cancel")
 }
 
 func (b *RemoteBackend) GetRunState(kind string) (*model.RunState, error) {
@@ -74,7 +74,13 @@ func (b *RemoteBackend) GetRunState(kind string) (*model.RunState, error) {
 }
 
 func (b *RemoteBackend) ResetRunState(kind string) error {
-	return b.call("ResetRunState", nil, kind)
+	return ownerOnly("ResetRunState")
+}
+
+// ownerOnly is the error of an admin call the handler never serves, said
+// up front so the caller learns where to run it instead.
+func ownerOnly(method string) error {
+	return fmt.Errorf("jobs rpc: %s is not available over RPC; it must run in the process that owns the queue (the rpc server)", method)
 }
 
 func (b *RemoteBackend) RegisterKind(kind string, defaults KindDefaults) error {

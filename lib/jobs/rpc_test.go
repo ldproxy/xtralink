@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -80,11 +81,36 @@ func TestRPC_ProducerMethodsAreNotExposed(t *testing.T) {
 	if err := remote.PushJob(job); !isRPCError(err, rpcMethodNotFound) {
 		t.Errorf("PushJob error = %v, want method not found", err)
 	}
-	if _, err := remote.Cancel(job.Id); !isRPCError(err, rpcMethodNotFound) {
-		t.Errorf("Cancel error = %v, want method not found", err)
-	}
 	if got, _ := owner.GetJob(job.Id); got != nil {
 		t.Errorf("job %s was pushed despite the rejection", job.Id)
+	}
+}
+
+func TestRPC_AdminMethodsNameTheQueueOwner(t *testing.T) {
+	remote := remoteOf(t, NewMemoryBackend())
+
+	_, cancelErr := remote.Cancel("job-1")
+	resetErr := remote.ResetRunState(uniqueType("job"))
+	for method, err := range map[string]error{"Cancel": cancelErr, "ResetRunState": resetErr} {
+		want := "jobs rpc: " + method + " is not available over RPC; it must run in the process that owns the queue (the rpc server)"
+		if err == nil || err.Error() != want {
+			t.Errorf("%s error = %v, want %q", method, err, want)
+		}
+	}
+}
+
+func TestRPCHandler_DoesNotServeAdminMethods(t *testing.T) {
+	handler := &RPCHandler{Backend: NewMemoryBackend(), AllowPush: true}
+
+	for _, method := range []string{"Cancel", "ResetRunState"} {
+		request := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":["x"]}`
+		var response rpcResponse
+		if err := json.Unmarshal(handler.Handle([]byte(request)), &response); err != nil {
+			t.Fatalf("%s: decoding response: %v", method, err)
+		}
+		if response.Error == nil || response.Error.Code != rpcMethodNotFound {
+			t.Errorf("%s response error = %+v, want method not found", method, response.Error)
+		}
 	}
 }
 
@@ -100,9 +126,6 @@ func TestRPC_PushJobIsServedWhenAllowed(t *testing.T) {
 	}
 	if got, _ := owner.GetJob(job.Id); got == nil {
 		t.Errorf("job %s did not reach the owner's queue", job.Id)
-	}
-	if _, err := remote.Cancel(job.Id); !isRPCError(err, rpcMethodNotFound) {
-		t.Errorf("Cancel error = %v, want method not found: AllowPush allows pushing only", err)
 	}
 }
 
