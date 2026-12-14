@@ -169,7 +169,7 @@ type StepResult struct {
 }
 
 // Success is the common case for an Action that succeeded but has nothing
-// meaningful to report (e.g. job:push, pkg:mv_file): a single, empty output
+// meaningful to report (e.g. pkg:mv_file): a single, empty output
 // set, so the branch continues exactly once. Analogous to Success() in
 // lib/jobs/processor.go.
 func Success() StepResult {

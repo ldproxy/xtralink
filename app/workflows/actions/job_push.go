@@ -11,7 +11,8 @@ import (
 
 // JobPushAction implements "job:push": builds a Job from the workflow
 // step's parameters and pushes it via app/jobs.Push - fire-and-forget, it
-// never waits for the Job to finish.
+// never waits for the Job to finish. Its outputs are the pushed Job's id
+// and status.
 //
 // Each parameter maps onto one field of model.JobConfiguration, so the
 // step reads the same way the pushed Job looks: kind, label, description,
@@ -50,7 +51,7 @@ func (a *JobPushAction) Run(ctx *workflows.StepContext) (workflows.StepResult, e
 		Strs("partials", job.Partials).Strs("external", a.externalKinds(job.Partials)).
 		Bool("sequential", job.Sequence != nil).Msg("pushed job")
 
-	return workflows.Success(), nil
+	return workflows.One(map[string]any{"id": job.Id, "status": string(job.Status)}), nil
 }
 
 // externalKinds returns the partial kinds with no job definition here, so

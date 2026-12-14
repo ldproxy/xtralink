@@ -32,6 +32,10 @@ func TestJobPushAction_PushesJobWithInputs(t *testing.T) {
 	if backend.pushedJob == nil {
 		t.Fatal("expected a Job to have been pushed")
 	}
+	outputs := result.Outputs[0]
+	if outputs["id"] != backend.pushedJob.Id || outputs["status"] != string(backend.pushedJob.Status) || outputs["status"] == "" {
+		t.Errorf("outputs = %+v, want id and status of the pushed job %s (%s)", outputs, backend.pushedJob.Id, backend.pushedJob.Status)
+	}
 	if backend.pushedJob.Kind != "nba-apply" {
 		t.Errorf("Type = %q, want nba-apply", backend.pushedJob.Kind)
 	}
