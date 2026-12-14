@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,6 +32,9 @@ import (
 // its type: that is how a workflow hands structured values - a process's
 // inputs, say - to a command, without composing JSON in a template string
 // that breaks on the first quote.
+//
+// The output "path" is the package-relative path written, so it can feed
+// the next pkg:* step.
 //
 // An existing file is overwritten, so a re-run of the same workflow lands
 // in the same place rather than piling up variants, and missing parent
@@ -66,20 +70,20 @@ func (a *WriteFileAction) Run(ctx *workflows.StepContext) (workflows.StepResult,
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: %w", err)
 	}
 
-	path, err := mirrorPath(p, relPath)
+	file, err := mirrorPath(p, relPath)
 	if err != nil {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: path: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: could not create the directory for %q: %w", relPath, err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
 		return workflows.StepResult{}, fmt.Errorf("pkg:write_file: could not write %q: %w", relPath, err)
 	}
 
 	ctx.Logger.Debug().Str("pkg", pkgId).Str("path", relPath).Int("bytes", len(content)).Msg("wrote file")
 
-	return workflows.One(map[string]any{"path": path}), nil
+	return workflows.One(map[string]any{"path": path.Clean(relPath)}), nil
 }
 
 // FileFormats are the values pkg:write_file's "format" accepts.

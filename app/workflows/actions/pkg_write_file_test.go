@@ -28,11 +28,10 @@ func TestWriteFileAction_WritesContentIntoTheMirror(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 
-	want := filepath.Join(foo.ResolvedLocalPath, "manifest.txt")
-	if len(result.Outputs) != 1 || result.Outputs[0]["path"] != want {
-		t.Errorf("outputs = %+v, want path %q", result.Outputs, want)
+	if len(result.Outputs) != 1 || result.Outputs[0]["path"] != "manifest.txt" {
+		t.Errorf("outputs = %+v, want path manifest.txt", result.Outputs)
 	}
-	assertFileContent(t, want, "one\ntwo\n")
+	assertFileContent(t, filepath.Join(foo.ResolvedLocalPath, "manifest.txt"), "one\ntwo\n")
 }
 
 func TestWriteFileAction_CreatesMissingParentDirectories(t *testing.T) {
@@ -49,6 +48,26 @@ func TestWriteFileAction_CreatesMissingParentDirectories(t *testing.T) {
 	}
 
 	assertFileContent(t, filepath.Join(foo.ResolvedLocalPath, "meta", "2026", "manifest.txt"), "x")
+}
+
+func TestWriteFileAction_OutputsTheCleanedPackageRelativePath(t *testing.T) {
+	targetDir := t.TempDir()
+	foo := fsPackage(t, "foo", targetDir)
+	seedMirror(t, foo, nil)
+	appCtx, _ := newTestAppContext(t, targetDir, foo)
+
+	action := &WriteFileAction{AppCtx: appCtx}
+	result, err := action.Run(&workflows.StepContext{Params: map[string]any{
+		"pkg": "foo", "path": "./meta//draft/../manifest.txt", "content": "x",
+	}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	if len(result.Outputs) != 1 || result.Outputs[0]["path"] != "meta/manifest.txt" {
+		t.Errorf("outputs = %+v, want path meta/manifest.txt", result.Outputs)
+	}
+	assertFileContent(t, filepath.Join(foo.ResolvedLocalPath, "meta", "manifest.txt"), "x")
 }
 
 func TestWriteFileAction_OverwritesAnExistingFile(t *testing.T) {
