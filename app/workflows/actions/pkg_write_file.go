@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,7 +144,7 @@ func formattedContent(content any, format string) (string, error) {
 	case "yml":
 		encoder := yaml.NewEncoder(&buf)
 		encoder.SetIndent(2)
-		if err := encoder.Encode(content); err != nil {
+		if err := encoder.Encode(wholeFloatsAsIntegers(content)); err != nil {
 			return "", fmt.Errorf("content: %w", err)
 		}
 		if err := encoder.Close(); err != nil {
@@ -151,4 +152,35 @@ func formattedContent(content any, format string) (string, error) {
 		}
 	}
 	return buf.String(), nil
+}
+
+// maxExactInteger is 2^53, the largest magnitude below which every integer
+// is exactly representable as a float64.
+const maxExactInteger = 1 << 53
+
+// wholeFloatsAsIntegers turns whole float64 values into int64, recursively.
+// Numbers from JSON job inputs arrive as float64, and yaml.v3 writes
+// 1000000 as 1e+06, which a YAML 1.1 reader takes for a string.
+func wholeFloatsAsIntegers(value any) any {
+	switch v := value.(type) {
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) <= maxExactInteger {
+			return int64(v)
+		}
+		return v
+	case map[string]any:
+		converted := make(map[string]any, len(v))
+		for key, item := range v {
+			converted[key] = wholeFloatsAsIntegers(item)
+		}
+		return converted
+	case []any:
+		converted := make([]any, len(v))
+		for i, item := range v {
+			converted[i] = wholeFloatsAsIntegers(item)
+		}
+		return converted
+	default:
+		return value
+	}
 }

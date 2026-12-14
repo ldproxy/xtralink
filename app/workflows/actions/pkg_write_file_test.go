@@ -256,8 +256,10 @@ func TestWriteFileAction_FormatYmlRoundTrips(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(written), &decoded); err != nil {
 		t.Fatalf("Unmarshal: %v\n%s", err, written)
 	}
-	if !reflect.DeepEqual(decoded, structuredContent()) {
-		t.Errorf("decoded = %#v, want %#v", decoded, structuredContent())
+	want := structuredContent()
+	want["flaeche"] = 1000000
+	if !reflect.DeepEqual(decoded, want) {
+		t.Errorf("decoded = %#v, want %#v", decoded, want)
 	}
 
 	if !strings.Contains(written, "adresse:\n  ort: Bonn\n") {
@@ -289,5 +291,23 @@ func TestWriteFileAction_UnknownFormatIsError(t *testing.T) {
 	}})
 	if err == nil || !strings.Contains(err.Error(), "json, yml") {
 		t.Errorf("err = %v, want an error naming the allowed formats", err)
+	}
+}
+
+func TestWriteFileAction_FormatYmlWritesWholeNumbersAsIntegers(t *testing.T) {
+	written := writeStructured(t, "yml", map[string]any{
+		"flaeche": float64(1000000),
+		"liste":   []any{float64(2000000)},
+		"anteil":  0.5,
+	})
+
+	if !strings.Contains(written, "flaeche: 1000000\n") || !strings.Contains(written, "- 2000000\n") {
+		t.Errorf("whole numbers are not written as integers:\n%s", written)
+	}
+	if strings.Contains(written, "e+06") {
+		t.Errorf("written YAML uses exponent notation:\n%s", written)
+	}
+	if !strings.Contains(written, "anteil: 0.5\n") {
+		t.Errorf("a fraction should stay as it is:\n%s", written)
 	}
 }

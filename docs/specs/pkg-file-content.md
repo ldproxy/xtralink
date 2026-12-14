@@ -53,7 +53,7 @@ The job definition then maps `ergebnis: ${outputs.ergebnis.content}`.
 2. Without `format` the action behaves as today. The error for a structured `content` mentions `format` as the way to write it.
 3. With `format`, `content` may be any value (object, list, string, number, boolean, null) and is serialized as a whole. A string becomes a JSON or YAML string, not raw text, and `null` stays `null`.
 4. `json`: two-space indentation, no HTML escaping (`<`, `>` and `&` stay as they are), trailing newline. Object keys are sorted, which `encoding/json` does for maps, so the same content gives the same file.
-5. `yml`: `gopkg.in/yaml.v3` (already a dependency) with two-space indentation. Keys are sorted as yaml.v3 does for maps.
+5. `yml`: `gopkg.in/yaml.v3` (already a dependency) with two-space indentation. Keys are sorted as yaml.v3 does for maps. A whole float64 within ±2^53, which is how a number from JSON job inputs arrives, is written as an integer, also inside maps and lists: yaml.v3 would write 1000000 as `1e+06`, which a YAML 1.1 reader takes for a string. Other floats are written as they are.
 6. Values are written as they arrive. A whole-value placeholder keeps its type (`workflow-branching.md` rule 17), so `${parameters.eingaben}` writes the map itself. An input that was not given is absent from the map, and so from the file.
 7. Everything else is unchanged: FS/S3 packages only, the local mirror must exist, the path stays inside the mirror, parent directories are created, an existing file is overwritten, the output is `path`.
 
