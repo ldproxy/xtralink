@@ -83,8 +83,20 @@ func jobConfiguration(params map[string]any) (*model.JobConfiguration, error) {
 		return nil, fmt.Errorf(`"kind" parameter is required`)
 	}
 
-	label, _ := params["label"].(string)
-	description, _ := params["description"].(string)
+	label, err := stringParam(params, "label")
+	if err != nil {
+		return nil, err
+	}
+	description, err := stringParam(params, "description")
+	if err != nil {
+		return nil, err
+	}
+	priority := 1000
+	if value, err := optionalIntParam(params, "priority"); err != nil {
+		return nil, err
+	} else if value != nil {
+		priority = *value
+	}
 
 	inputs, err := mapParam(params, "inputs")
 	if err != nil {
@@ -139,7 +151,7 @@ func jobConfiguration(params map[string]any) (*model.JobConfiguration, error) {
 		Kind:         kind,
 		Label:        label,
 		Description:  description,
-		Priority:     intParam(params, "priority", 1000),
+		Priority:     priority,
 		Inputs:       inputs,
 		Context:      context,
 		TtlSeconds:   ttlSeconds,
@@ -260,6 +272,16 @@ func optionalOnConflictParam(params map[string]any, key string) (*model.OnConfli
 	}
 	onConflict := model.OnConflict(value)
 	return &onConflict, nil
+}
+
+// stringParam is optionalStringParam for a field the model keeps as a
+// plain string, where unset is the empty string.
+func stringParam(params map[string]any, key string) (string, error) {
+	value, err := optionalStringParam(params, key)
+	if value == nil {
+		return "", err
+	}
+	return *value, err
 }
 
 func optionalStringParam(params map[string]any, key string) (*string, error) {

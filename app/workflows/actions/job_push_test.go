@@ -403,3 +403,32 @@ func TestJobPushAction_SequentialWithSetupAndCleanupStillRuns(t *testing.T) {
 		t.Errorf("step: Sequence = %v, want slot 0", step.Sequence)
 	}
 }
+
+func TestJobPushAction_PriorityLabelAndDescriptionMustBeTyped(t *testing.T) {
+	appCtx, _ := newTestAppContext(t, t.TempDir())
+	action := &JobPushAction{AppCtx: appCtx}
+
+	for key, value := range map[string]any{"priority": "high", "label": 42, "description": true} {
+		t.Run(key, func(t *testing.T) {
+			_, err := action.Run(&workflows.StepContext{Params: map[string]any{"kind": "demo", key: value}})
+			if err == nil {
+				t.Fatal("expected an error for a value of the wrong type")
+			}
+			if !strings.Contains(err.Error(), key) {
+				t.Errorf("error %q should name the %s parameter", err.Error(), key)
+			}
+		})
+	}
+}
+
+func TestJobPushAction_PriorityDefaultsTo1000(t *testing.T) {
+	appCtx, backend := newTestAppContext(t, t.TempDir())
+	action := &JobPushAction{AppCtx: appCtx}
+
+	if _, err := action.Run(&workflows.StepContext{Params: map[string]any{"kind": "demo"}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if backend.pushedJob.Priority != 1000 {
+		t.Errorf("Priority = %d, want 1000", backend.pushedJob.Priority)
+	}
+}
