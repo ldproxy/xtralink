@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/ldproxy/xtralink/app"
@@ -27,6 +28,11 @@ type JobPushCmd struct {
 }
 
 func (c *JobPushCmd) Run(appCtx *app.AppContext) error {
+	if err := queueOutlivesProcess(appCtx.Settings); err != nil {
+		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("push failed")
+		return err
+	}
+
 	inputs, err := jobs.ParseInputs(c.Inputs)
 	if err != nil {
 		appCtx.Logger.Error().Err(err).Str("kind", c.Kind).Msg("invalid --inputs")
@@ -47,6 +53,19 @@ func (c *JobPushCmd) Run(appCtx *app.AppContext) error {
 	}
 
 	fmt.Printf("%s\t%s\n", job.Id, job.Status)
+	return nil
+}
+
+// queueOutlivesProcess refuses a queue this process owns in memory: a Job
+// pushed onto it would vanish when the command exits, before anything
+// could take it.
+func queueOutlivesProcess(settings *app.Settings) error {
+	if settings == nil || settings.General.Queue == "" || settings.General.Queue == "local" {
+		return errors.New("job push: jobs can only be pushed to a redis or rpc queue; a local queue lives only inside one process")
+	}
+	if settings.General.Queue == "rpc" && !settings.General.RPC.IsClient() {
+		return errors.New("job push: settings.rpc.url is required; without it this process would own the rpc queue itself, and it lives only inside one process")
+	}
 	return nil
 }
 
