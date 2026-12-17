@@ -56,6 +56,14 @@ type GeneralConfig struct {
 	// Redis is the connection to Redis/Valkey. A plain list of "host:port"
 	// entries is shorthand for its nodes (s. foldRedisShorthand).
 	Redis redisconn.Config `yaml:"redis,omitempty"`
+	// Publish holds what every published image is labelled with.
+	Publish PublishConfig `yaml:"publish,omitempty"`
+}
+
+type PublishConfig struct {
+	Vendor string `yaml:"vendor,omitempty"`
+	// Licenses is an SPDX expression, e.g. "LicenseRef-Proprietary".
+	Licenses string `yaml:"licenses,omitempty"`
 }
 
 type RPCConfig struct {
@@ -120,6 +128,9 @@ type Publication struct {
 	Sources []PublicationSource `yaml:"sources,omitempty"`
 	// To is the OCI repository the image is pushed to.
 	To string `yaml:"to"`
+	// Title labels the image; default: Id.
+	Title       string `yaml:"title,omitempty"`
+	Description string `yaml:"description,omitempty"`
 	// Tag has no default: without it, publish needs --tag.
 	Tag string `yaml:"tag,omitempty"`
 	// AutoTag tags each release with the next calendar version and moves

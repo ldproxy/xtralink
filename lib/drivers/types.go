@@ -1,6 +1,10 @@
 package drivers
 
-import "github.com/opencontainers/go-digest"
+import (
+	"time"
+
+	"github.com/opencontainers/go-digest"
+)
 
 type Remote struct {
 	Type     string
@@ -30,6 +34,12 @@ type PushRequest struct {
 	Tag     string
 	// AlsoTags are more tags for what is published, besides Tag.
 	AlsoTags []string
+	// Labels go into the config of each image and onto the index, keyed
+	// like "org.opencontainers.image.title".
+	Labels map[string]string
+	// Created is recorded on the index only: in the configs it would make
+	// every push of unchanged content a new image.
+	Created time.Time
 }
 
 // PublishedImage is what a published image records about itself. A field

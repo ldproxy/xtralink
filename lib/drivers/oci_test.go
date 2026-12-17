@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	"github.com/opencontainers/image-spec/specs-go"
@@ -99,7 +101,7 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 
 	store := memory.New()
 	driver := NewOCIDriver(zerolog.Nop())
-	indexDesc, err := driver.pushArtifact(ctx, store, layer, "1.0.0", nil)
+	indexDesc, err := driver.pushArtifact(ctx, store, PushRequest{Content: layer, Tag: "1.0.0"})
 	if err != nil {
 		t.Fatalf("pushArtifact: %v", err)
 	}
@@ -145,6 +147,53 @@ func TestPushArtifact_IndexOverTwoArchesSharingOneFilteredLayer(t *testing.T) {
 		t.Fatalf("extractTarGzip: %v", err)
 	}
 	assertFiles(t, unpacked, "bplan/a.yml", "bplan/sub/e.y", "shared/c.yml")
+}
+
+func TestPushArtifact_LabelsGoIntoConfigsAndIndexCreatedOnlyOntoIndex(t *testing.T) {
+	ctx := context.Background()
+	source := t.TempDir()
+	writeTree(t, source, map[string]string{"a.yml": "a"})
+	layer, err := BuildLayer([]ContentSource{{Name: "test", Mirror: source}})
+	if err != nil {
+		t.Fatalf("BuildLayer: %v", err)
+	}
+	defer layer.Remove()
+
+	labels := map[string]string{
+		ocispec.AnnotationTitle:  "Bebauungspläne",
+		ocispec.AnnotationVendor: "Example GmbH",
+	}
+	created := time.Date(2026, 12, 17, 9, 30, 0, 0, time.FixedZone("CET", 3600))
+	store := memory.New()
+	driver := NewOCIDriver(zerolog.Nop())
+	indexDesc, err := driver.pushArtifact(ctx, store, PushRequest{Content: layer, Tag: "1.0.0", Labels: labels, Created: created})
+	if err != nil {
+		t.Fatalf("pushArtifact: %v", err)
+	}
+
+	var index ocispec.Index
+	fetchJSON(t, store, *indexDesc, &index)
+	for key, want := range labels {
+		if got := index.Annotations[key]; got != want {
+			t.Errorf("index annotation %s = %q, want %q", key, got, want)
+		}
+	}
+	if got := index.Annotations[ocispec.AnnotationCreated]; got != "2026-12-17T08:30:00Z" {
+		t.Errorf("index created = %q, want the push time in UTC", got)
+	}
+	if index.Annotations[ocispec.AnnotationVersion] != "1.0.0" || index.Annotations[ContentDigestAnnotation] == "" {
+		t.Errorf("labels must not replace version and content digest: %v", index.Annotations)
+	}
+
+	for _, desc := range index.Manifests {
+		var manifest ocispec.Manifest
+		fetchJSON(t, store, desc, &manifest)
+		var config ocispec.Image
+		fetchJSON(t, store, manifest.Config, &config)
+		if !maps.Equal(config.Config.Labels, labels) {
+			t.Errorf("config labels = %v, want %v", config.Config.Labels, labels)
+		}
+	}
 }
 
 func TestOCISync_PullsWhatPushPublished(t *testing.T) {

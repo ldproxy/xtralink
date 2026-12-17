@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/lib/drivers"
@@ -265,7 +268,14 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		return nil
 	}
 
-	indexDigest, err := pusher.Push(drivers.PushRequest{Content: content, Target: target, Tag: tag, AlsoTags: alsoTags})
+	indexDigest, err := pusher.Push(drivers.PushRequest{
+		Content:  content,
+		Target:   target,
+		Tag:      tag,
+		AlsoTags: alsoTags,
+		Labels:   imageLabels(appCtx, p),
+		Created:  opts.Now(),
+	})
 	if err != nil {
 		return err
 	}
@@ -328,6 +338,44 @@ func unchangedComparison(p app.Publication, opts PublishOptions, tag string) (si
 }
 
 const latestTag = "latest"
+
+// imageLabels are the OCI labels of p's image. Empty values are left out:
+// a label without a value only clutters what a registry shows.
+func imageLabels(appCtx *app.AppContext, p app.Publication) map[string]string {
+	settings := appCtx.Settings.General.Publish
+	labels := map[string]string{
+		ocispec.AnnotationTitle:       cmp.Or(p.Title, p.Id),
+		ocispec.AnnotationDescription: p.Description,
+		ocispec.AnnotationVendor:      settings.Vendor,
+		ocispec.AnnotationLicenses:    settings.Licenses,
+		ocispec.AnnotationRevision:    revisionOf(appCtx, p),
+	}
+	maps.DeleteFunc(labels, func(_, value string) bool { return value == "" })
+	return labels
+}
+
+// revisionOf is the commit p's GIT sources were pulled at, or "" when they
+// were pulled at different commits or p has none. The label is only worth
+// its name when it identifies one commit.
+func revisionOf(appCtx *app.AppContext, p app.Publication) string {
+	commits := map[string]bool{}
+	for _, source := range p.Sources {
+		pkg, err := appCtx.Settings.GetPackage(source.From)
+		if err != nil || pkg.Type != "GIT" {
+			continue
+		}
+		commit, err := drivers.PulledCommit(RemoteFor(*pkg))
+		if err != nil {
+			appCtx.Logger.Warn().Err(err).Str("publication", p.Id).Msg("image gets no revision label")
+			return ""
+		}
+		commits[commit] = true
+	}
+	if len(commits) != 1 {
+		return ""
+	}
+	return slices.Collect(maps.Keys(commits))[0]
+}
 
 func alsoTagsFor(p app.Publication, opts PublishOptions) []string {
 	alsoTags := p.AlsoTag

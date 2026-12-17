@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -227,7 +228,8 @@ func (d *ociDriver) Push(push PushRequest) (digest.Digest, error) {
 		return "", err
 	}
 
-	index, err := d.pushArtifact(context.Background(), repo, push.Content, tag, push.AlsoTags)
+	push.Tag = tag
+	index, err := d.pushArtifact(context.Background(), repo, push)
 	if err != nil {
 		return "", err
 	}
@@ -310,10 +312,11 @@ func pushTargetRepository(target Remote) (*remote.Repository, error) {
 	return remoteRepository(repository, target.User, target.Password)
 }
 
-// pushArtifact pushes layer once and tags the index over it with tag and
-// each of alsoTags - a tag only points at what was already pushed. The
-// index records tag as its version.
-func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *Layer, tag string, alsoTags []string) (*ocispec.Descriptor, error) {
+// pushArtifact pushes the layer once and tags the index over it with
+// push.Tag and each of push.AlsoTags - a tag only points at what was
+// already pushed. The index records push.Tag as its version.
+func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, push PushRequest) (*ocispec.Descriptor, error) {
+	layer := push.Content
 	content, err := layer.open()
 	if err != nil {
 		return nil, err
@@ -326,14 +329,14 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *L
 
 	var manifests []ocispec.Descriptor
 	for _, arch := range []string{"amd64", "arm64"} {
-		manifest, err := d.pushImage(ctx, repo, layer.descriptor, arch)
+		manifest, err := d.pushImage(ctx, repo, layer.descriptor, push.Labels, arch)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create oci image: %w", err)
 		}
 		manifests = append(manifests, *manifest)
 	}
 
-	index, err := d.createIndex(manifests, xtrapkgMediaType, layer.ContentDigest, tag)
+	index, err := d.createIndex(manifests, xtrapkgMediaType, indexAnnotations(push))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create oci index: %w", err)
 	}
@@ -342,7 +345,7 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *L
 	}
 	d.logger.Debug().Str("indexDigest", index.Descriptor.Digest.String()).Msg("created index digest")
 
-	for _, tag := range append([]string{tag}, alsoTags...) {
+	for _, tag := range append([]string{push.Tag}, push.AlsoTags...) {
 		if err := repo.Tag(ctx, index.Descriptor, tag); err != nil {
 			return nil, fmt.Errorf("tag index as %q failed: %w", tag, err)
 		}
@@ -353,11 +356,11 @@ func (d *ociDriver) pushArtifact(ctx context.Context, repo oras.Target, layer *L
 // pushImage pushes the config and the manifest of the image for arch. The
 // manifest stays digest-addressed - only the index that references it gets
 // the human-readable tag.
-func (d *ociDriver) pushImage(ctx context.Context, repo oras.Target, layer ocispec.Descriptor, arch string) (*ocispec.Descriptor, error) {
+func (d *ociDriver) pushImage(ctx context.Context, repo oras.Target, layer ocispec.Descriptor, labels map[string]string, arch string) (*ocispec.Descriptor, error) {
 	contentDigest := layer.Annotations[orasfile.AnnotationDigest]
 	d.logger.Debug().Str("contentDigest", contentDigest).Msg("created content digest")
 
-	config, err := d.createConfig(contentDigest, arch)
+	config, err := d.createConfig(contentDigest, labels, arch)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create config: %v", err)
 	}
@@ -391,16 +394,26 @@ func pushIfMissing(ctx context.Context, repo oras.Target, desc ocispec.Descripto
 	return repo.Push(ctx, desc, content)
 }
 
-func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string, contentDigest digest.Digest, version string) (*imagePart, error) {
+func indexAnnotations(push PushRequest) map[string]string {
+	annotations := maps.Clone(push.Labels)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[ContentDigestAnnotation] = push.Content.ContentDigest.String()
+	annotations[ocispec.AnnotationVersion] = push.Tag
+	if !push.Created.IsZero() {
+		annotations[ocispec.AnnotationCreated] = push.Created.UTC().Format(time.RFC3339)
+	}
+	return annotations
+}
+
+func (d *ociDriver) createIndex(manifestDesc []ocispec.Descriptor, artifactType string, annotations map[string]string) (*imagePart, error) {
 	index := ocispec.Index{
 		Versioned:    specs.Versioned{SchemaVersion: 2},
 		MediaType:    ocispec.MediaTypeImageIndex,
 		ArtifactType: artifactType,
 		Manifests:    manifestDesc,
-		Annotations: map[string]string{
-			ContentDigestAnnotation:   contentDigest.String(),
-			ocispec.AnnotationVersion: version,
-		},
+		Annotations:  annotations,
 	}
 
 	indexBytes, err := json.Marshal(index)
@@ -452,8 +465,9 @@ func (d *ociDriver) createManifest(configDesc ocispec.Descriptor, layerDesc ocis
 	}, nil
 }
 
-func (d *ociDriver) createConfig(contentDigest string, arch string) (*imagePart, error) {
+func (d *ociDriver) createConfig(contentDigest string, labels map[string]string, arch string) (*imagePart, error) {
 	config := ocispec.Image{
+		Config: ocispec.ImageConfig{Labels: labels},
 		Platform: ocispec.Platform{
 			OS:           "linux",
 			Architecture: arch,

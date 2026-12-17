@@ -14,6 +14,7 @@
 - `skipUnchanged`, `since`: s. [Skip unchanged](#skip-unchanged).
 - `autoTag`: s. [autoTag](#autotag-calendar-versions).
 - `gitTag`: s. [Git tags](#git-tags).
+- `title`, `description`: s. [Labels](#labels).
 
 The full schema is in [Configuration](configuration.md). The login for `to` comes from the
 `credentials` entry matching it, else the docker config (s. [Credentials](credentials.md)).
@@ -70,11 +71,49 @@ new, s. [Commands](commands.md#pub-status).
   version being the main tag. Logs go to stderr, so stdout carries only these lines.
 - Every published index records its main tag as `org.opencontainers.image.version`. The same
   content published under two versions is therefore two indexes with two digests: `latest` gets a
-  new digest even when only the version changed. The layer and the images are not uploaded again.
+  new digest even when only the version changed. The layer is not uploaded again, nor are the images
+  while their [labels](#labels) are unchanged.
 - The image is an index over an `amd64` and an `arm64` image with artifact type
   `application/vnd.iide.xtrapkg`, holding exactly the selected files as one tar+gzip layer.
   `.git` and `.xtralink` directories are never included.
 - Publications are published in order. The first one that fails stops the run.
+
+## Labels
+
+Every image is labelled with these OCI annotations. A label without a value is left out.
+
+| Label                                  | Value                                               |
+| -------------------------------------- | --------------------------------------------------- |
+| `org.opencontainers.image.title`       | `title`, default: the publication `id`              |
+| `org.opencontainers.image.description` | `description`                                       |
+| `org.opencontainers.image.vendor`      | `settings.publish.vendor`                           |
+| `org.opencontainers.image.licenses`    | `settings.publish.licenses`                         |
+| `org.opencontainers.image.revision`    | the commit the GIT sources were pulled at, s. below |
+| `org.opencontainers.image.version`     | the main tag                                        |
+| `org.opencontainers.image.created`     | the time of the push, UTC                           |
+
+```yaml
+settings:
+  publish:
+    vendor: Example GmbH
+    licenses: LicenseRef-Proprietary
+
+publications:
+  - id: bplan
+    title: Bebauungspläne
+    description: Configuration of the Bebauungsplan API
+    from: configs
+    to: oci://ghcr.io/my-org/bplan
+    autoTag: true
+```
+
+- `revision` is set when the GIT sources of a publication were all pulled at the same commit,
+  however many other sources it has. With GIT sources at different commits, or none, it is left out.
+- Title, description, vendor, licenses and revision are image config labels (what
+  `docker inspect` shows) and annotations of the index (what registries show). Version and created
+  are annotations of the index only.
+- Skipping unchanged content compares the content only. A publication whose labels changed but whose
+  content did not is still skipped.
 
 ## Merging several packages
 

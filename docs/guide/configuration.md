@@ -26,6 +26,9 @@ settings:
       serverName: "..." # optional
       insecureSkipVerify: false # optional
   # shorthand without auth: redis: ["host:6379"]
+  publish: # optional, labels of every published image
+    vendor: "..." # optional
+    licenses: "..." # optional, SPDX expression, e.g. LicenseRef-Proprietary
 
 credentials:
   - match: "..." # URL prefix the login is used for
@@ -48,6 +51,8 @@ packages: # sources only
 publications:
   - id: "..." # unique, also among package ids
     to: "..." # OCI repository, e.g. oci://ghcr.io/my-org/bplan
+    title: "..." # optional (default: id), image label
+    description: "..." # optional, image label
     tag: "..." # optional; without it, pub push needs --tag
     autoTag: true # optional, calendar versions; not with tag, skipUnchanged, since
     alsoTag: ["..."] # optional, more tags for the same image
@@ -102,6 +107,7 @@ of workflow steps are the exception: each action reads its own.
 - `queue`, `cluster`, `rpc` and `redis`: where jobs are queued and how instances share state. See
   [Queues](queues.md).
 - `maxConcurrent`: used by `job process` and `flow run --workers`.
+- `publish`: labels of every published image, s. [Labels](publish.md#labels).
 
 Further pages for the sections:
 

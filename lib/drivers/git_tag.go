@@ -26,7 +26,12 @@ type GitTag struct {
 // PulledCommit returns the commit the tag is set on: the one the package
 // was last pulled at.
 func (t GitTag) PulledCommit() (string, error) {
-	commit, err := readPulledCommit(t.Remote)
+	return PulledCommit(t.Remote)
+}
+
+// PulledCommit is the commit the GIT package at remote was last pulled at.
+func PulledCommit(remote Remote) (string, error) {
+	commit, err := readPulledCommit(remote)
 	return commit.String(), err
 }
 
