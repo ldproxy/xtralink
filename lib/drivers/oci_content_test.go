@@ -157,3 +157,22 @@ func TestContentDigest_FollowsPathsModesAndContentNotTimestamps(t *testing.T) {
 		})
 	}
 }
+
+func TestContentDigest_IsTheDigestBuildLayerGives(t *testing.T) {
+	mirror := t.TempDir()
+	writeTree(t, mirror, map[string]string{"a.yml": "a", "sub/b.yml": "b"})
+	sources := []ContentSource{{Name: "test", Mirror: mirror}}
+
+	layer, err := BuildLayer(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer layer.Remove()
+	got, err := ContentDigest(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != layer.ContentDigest {
+		t.Errorf("ContentDigest = %s, BuildLayer gives %s", got, layer.ContentDigest)
+	}
+}

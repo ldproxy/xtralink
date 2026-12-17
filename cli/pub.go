@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/app/pkg"
 )
 
 type Pub struct {
-	Push PubPushCmd `cmd:"" help:"Build publications from packages and push them as OCI images"`
+	Push   PubPushCmd   `cmd:"" help:"Build publications from packages and push them as OCI images"`
+	Status PubStatusCmd `cmd:"" help:"Tell whether pub push would publish something new, without pulling or pushing (exit code 2 if so)"`
 }
 
 type PubPushCmd struct {
@@ -37,4 +41,32 @@ func (c *PubPushCmd) Run(appCtx *app.AppContext) error {
 		return err
 	}
 	return nil
+}
+
+type PubStatusCmd struct {
+	Id    string `arg:"" help:"Publication id (default: all publications)" optional:""`
+	Since string `help:"Tag to compare with (default: the configured since, else tag; latest with autoTag)"`
+	JSON  bool   `name:"json" help:"Print the result as JSON"`
+
+	out io.Writer
+}
+
+func (c *PubStatusCmd) Run(appCtx *app.AppContext) error {
+	statuses, err := pkg.PublicationStatuses(appCtx, c.Id, c.Since)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	pushNeeded := false
+	for _, s := range statuses {
+		if s.Status == pkg.StatusError {
+			failed = append(failed, s.Id+": "+s.Error)
+		}
+		pushNeeded = pushNeeded || s.NeedsPush()
+	}
+	return reportStatus(c.out, c.JSON, statuses, func(out io.Writer) {
+		for _, s := range statuses {
+			fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", s.Id, s.Status, s.Version, strings.Join(s.OutdatedSources, ","))
+		}
+	}, failed, pushNeeded)
 }

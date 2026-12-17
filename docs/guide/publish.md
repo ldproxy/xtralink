@@ -57,6 +57,9 @@ xtralink pub push --no-sync  # use the existing mirrors, do not pull
   Without `--no-sync`, the packages are still pulled first, so the answer is about their current
   content.
 
+`xtralink pub status` tells without pulling or pushing whether `pub push` would publish something
+new, s. [Commands](commands.md#pub-status).
+
 ## What it does
 
 - Without `--no-sync`, the packages published from are pulled first, each once, however many

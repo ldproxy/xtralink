@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 
 	"github.com/ldproxy/xtralink/app"
 	"github.com/ldproxy/xtralink/app/pkg"
@@ -75,55 +73,19 @@ func (c *StatusCmd) Run(appCtx *app.AppContext) error {
 	if err != nil {
 		return err
 	}
-	out := c.out
-	if out == nil {
-		out = os.Stdout
-	}
-	if c.JSON {
-		raw, err := json.MarshalIndent(statuses, "", "  ")
-		if err != nil {
-			return fmt.Errorf("could not encode status as json: %w", err)
-		}
-		fmt.Fprintln(out, string(raw))
-	} else {
-		printStatusLines(out, statuses)
-	}
-	return statusOutcome(statuses)
-}
-
-func printStatusLines(out io.Writer, statuses []pkg.PackageStatus) {
-	for _, s := range statuses {
-		fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", s.Id, s.Type, s.Status, s.Pulled, s.Remote)
-	}
-}
-
-// statusOutcome is nil when every package is up to date, an exit code 2
-// when a pull would bring something, and a plain error (exit code 1) when
-// a remote could not be read.
-func statusOutcome(statuses []pkg.PackageStatus) error {
 	var failed []string
-	outdated := false
+	pullNeeded := false
 	for _, s := range statuses {
 		switch s.Status {
 		case pkg.StatusError:
 			failed = append(failed, s.Id+": "+s.Error)
 		case pkg.StatusChanged, pkg.StatusNeverPulled:
-			outdated = true
+			pullNeeded = true
 		}
 	}
-	if len(failed) > 0 {
-		return fmt.Errorf("could not check %s", strings.Join(failed, "; "))
-	}
-	if outdated {
-		return ExitStatus(2)
-	}
-	return nil
+	return reportStatus(c.out, c.JSON, statuses, func(out io.Writer) {
+		for _, s := range statuses {
+			fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", s.Id, s.Type, s.Status, s.Pulled, s.Remote)
+		}
+	}, failed, pullNeeded)
 }
-
-// ExitStatus ends the command with that exit code and prints nothing: the
-// outcome is the result, not an error.
-type ExitStatus int
-
-func (e ExitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
-
-func (e ExitStatus) ExitCode() int { return int(e) }

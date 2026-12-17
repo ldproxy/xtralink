@@ -24,7 +24,7 @@ Global flags go before or after the command: `xtralink -c ci.yml validate` and
 - Every command except `validate` loads the configuration first and stops if it does not load.
 - Exit code `0`: success.
 - Exit code `1`: the command failed. The error is printed to stderr as `xtralink: error: ...`.
-- Exit code `2`: only `pkg status`, a pull would bring new content.
+- Exit code `2`: only `pkg status` and `pub status`, a pull or push would bring new content.
 - Exit code `80`: the command line is wrong (unknown command or flag, missing argument).
 
 ## Packages
@@ -160,6 +160,27 @@ Stdout: one line `<publication id> <tag>` per publication pushed. With `--dry-ru
 ```bash
 xtralink pub push bplan --tag 1.4.0
 ```
+
+### pub status
+
+```
+xtralink pub status [<id>] [--since=<tag>] [--json]
+```
+
+Tells for every publication, or only `<id>`, whether `pub push` would publish something new. It
+pulls and pushes nothing: it compares the content of the local mirrors with the image under the
+comparison tag, and asks the source packages' remotes for new content like `pkg status`.
+
+- The comparison tag is `--since`, else the configured `since`, else `tag`; `latest` with
+  `autoTag`. A publication with none of them is `error`.
+- Prints one line per publication: `<id>\t<status>\t<version>\t<outdated sources>`, the version
+  being that of the compared image and the outdated sources the packages with new content since
+  their last pull, comma-separated. With `--json`, an array of `{id, status, version,
+  outdatedSources, to, comparedWith, publishedDigest, localDigest, error}`, empty fields left out.
+- Status is `up-to-date` (same content digest), `changed`, `unpublished` (no image under the tag)
+  or `error` (a remote could not be read, or a mirror is missing; the others are still checked).
+- Exit code `0` if all are `up-to-date` without outdated sources, `2` if any is `changed`,
+  `unpublished` or has outdated sources, `1` if any is `error`.
 
 ## Workflows
 

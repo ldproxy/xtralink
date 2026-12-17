@@ -188,6 +188,16 @@ func walkContent(source ContentSource, visit func(contentFile) error) error {
 	})
 }
 
+// ContentDigest is the content digest BuildLayer gives sources (s.
+// Layer.ContentDigest), without writing or compressing a layer.
+func ContentDigest(sources []ContentSource) (digest.Digest, error) {
+	files, err := mergeContent(sources)
+	if err != nil {
+		return "", err
+	}
+	return writeTar(tar.NewWriter(io.Discard), files)
+}
+
 // writeTar packs files in order and returns their content digest (s.
 // Layer.ContentDigest), computed from the very bytes packed.
 func writeTar(tw *tar.Writer, files []contentFile) (digest.Digest, error) {
