@@ -33,6 +33,10 @@ type PublishOptions struct {
 	// Since replaces the configured since: the tag SkipUnchanged compares
 	// with. Empty for both means the tag being published.
 	Since string
+	// DryRun runs every check a publish runs but pushes nothing: no image,
+	// no tag, no git tag. Stdout receives "<publication id> push <version>"
+	// or "<publication id> skip" instead.
+	DryRun bool
 	// Now is the clock autoTag takes the month of a release from; nil
 	// means time.Now.
 	Now func() time.Time
@@ -221,6 +225,9 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 				Str("version", published.Version).
 				Str("content_digest", content.ContentDigest.String()).
 				Msg("publication unchanged, nothing pushed")
+			if opts.DryRun {
+				printResult(appCtx, opts.Stdout, p.Id, "skip")
+			}
 			return nil
 		}
 	}
@@ -253,6 +260,11 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		}
 	}
 
+	if opts.DryRun {
+		printResult(appCtx, opts.Stdout, p.Id, "push", tag)
+		return nil
+	}
+
 	indexDigest, err := pusher.Push(drivers.PushRequest{Content: content, Target: target, Tag: tag, AlsoTags: alsoTags})
 	if err != nil {
 		return err
@@ -279,12 +291,17 @@ func publish(appCtx *app.AppContext, p app.Publication, opts PublishOptions) err
 		Str("content_digest", content.ContentDigest.String()).
 		Int("git_tags", len(gitTags)).
 		Msg("published")
-	// The release is out by now; a lost line must not fail it or stop the
-	// publications after it.
-	if _, err := fmt.Fprintf(opts.Stdout, "%s %s\n", p.Id, tag); err != nil {
-		appCtx.Logger.Error().Err(err).Str("publication", p.Id).Str("version", tag).Msg("could not print the released version")
-	}
+	printResult(appCtx, opts.Stdout, p.Id, tag)
 	return nil
+}
+
+// printResult writes one line of publish's result. The release is out, or
+// the dry run decided, by now: a lost line must not fail it or stop the
+// publications after it.
+func printResult(appCtx *app.AppContext, stdout io.Writer, fields ...string) {
+	if _, err := fmt.Fprintln(stdout, strings.Join(fields, " ")); err != nil {
+		appCtx.Logger.Error().Err(err).Strs("result", fields).Msg("could not print the publish result")
+	}
 }
 
 // checkStillOurs catches what the existing-tag guard cannot: a parallel run

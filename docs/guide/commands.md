@@ -152,8 +152,10 @@ published. Concepts and examples: [Publishing](publish.md).
   published with. Not with `autoTag`.
 - `--since=<tag>`: the tag `--skip-unchanged` compares with (default: the tag being published).
   Not with `autoTag`.
+- `--dry-run`: check everything, push nothing (no image, no tags, no git tags).
 
-Stdout: one line `<publication id> <tag>` per publication pushed.
+Stdout: one line `<publication id> <tag>` per publication pushed. With `--dry-run`,
+`<publication id> push <tag>` or `<publication id> skip` per publication.
 
 ```bash
 xtralink publish bplan --tag 1.4.0

@@ -14,6 +14,7 @@ type PublishCmd struct {
 	NoSync        bool     `short:"n" help:"Publish the existing local mirrors without pulling the source packages first"`
 	SkipUnchanged bool     `help:"Push nothing when the content equals what the image under --since was published with (not with autoTag)"`
 	Since         string   `help:"Tag to compare with for --skip-unchanged (default: the tag being published; not with autoTag)"`
+	DryRun        bool     `help:"Check everything but push nothing; print whether each publication would be pushed or skipped"`
 }
 
 func (c *PublishCmd) Run(appCtx *app.AppContext) error {
@@ -24,6 +25,7 @@ func (c *PublishCmd) Run(appCtx *app.AppContext) error {
 		NoSync:        c.NoSync,
 		SkipUnchanged: c.SkipUnchanged,
 		Since:         c.Since,
+		DryRun:        c.DryRun,
 		Stdout:        os.Stdout,
 	})
 	if err != nil {

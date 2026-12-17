@@ -319,3 +319,36 @@ func TestPublish_PrintsTheReleasedVersionOfEveryPushedPublication(t *testing.T) 
 		t.Errorf("stdout = %q, want %q", out.String(), "pub 1.0\n")
 	}
 }
+
+func TestAutoTag_DryRunTellsWhatItWouldDoAndPushesNothing(t *testing.T) {
+	f := newAutoTagFixture(t, "")
+	december := on(2026, time.December, 10)
+	dryRun := func() string {
+		t.Helper()
+		var out bytes.Buffer
+		if f.publishTraffic(t, f.appCtx, PublishOptions{DryRun: true, Now: december, Stdout: &out}) {
+			t.Error("a dry run pushed")
+		}
+		return out.String()
+	}
+
+	if got := dryRun(); got != "pub push 2026.12.100\n" {
+		t.Errorf("first dry run printed %q, want the version it would release", got)
+	}
+	if _, ok := f.registry.Resolve("x/pub", "latest"); ok {
+		t.Error("a dry run set latest")
+	}
+	if _, _, found := f.repo.TagCommit("pub/2026.12.100"); found {
+		t.Error("a dry run set the git tag")
+	}
+
+	f.release(t, december)
+	if got := dryRun(); got != "pub skip\n" {
+		t.Errorf("dry run of unchanged content printed %q, want skip", got)
+	}
+
+	f.change(t, "changed")
+	if got := dryRun(); got != "pub push 2026.12.101\n" {
+		t.Errorf("dry run of changed content printed %q, want the next version", got)
+	}
+}

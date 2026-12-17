@@ -52,6 +52,10 @@ xtralink publish --no-sync  # use the existing mirrors, do not pull
   Not with `autoTag`.
 - `--since`: the tag `--skip-unchanged` compares with. Only with `--skip-unchanged` or a configured
   `skipUnchanged`. Not with `autoTag`.
+- `--dry-run`: run every check, but push nothing: no image, no extra tags, no git tags. Prints
+  `<publication id> push <version>` or `<publication id> skip` (unchanged content) per publication.
+  Without `--no-sync`, the packages are still pulled first, so the answer is about their current
+  content.
 
 ## What it does
 
