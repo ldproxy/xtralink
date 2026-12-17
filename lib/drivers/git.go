@@ -53,6 +53,19 @@ func (d *gitDriver) Sync(remote Remote) error {
 	return recordPulledCommit(remote)
 }
 
+// Revision is the hash remote's branch or tag points to.
+func (d *gitDriver) Revision(remote Remote) (string, error) {
+	if strings.TrimSpace(remote.URL) == "" {
+		return "", fmt.Errorf("git url is empty")
+	}
+	auth := gitAuth(strings.TrimSpace(remote.User), strings.TrimSpace(remote.Password))
+	hash, _, err := d.resolveRemoteRef(remote.URL, gitRef(remote), auth)
+	if err != nil {
+		return "", err
+	}
+	return hash.String(), nil
+}
+
 // clonesIntoMirror reports whether remote's local mirror is the clone
 // itself. A filtered package's must not be: pruning tracked files from a
 // clone leaves unstaged changes that make the next pull fail, so it is

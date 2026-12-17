@@ -11,6 +11,9 @@ import (
 // SyncDriver syncs a single remote source into a local destination.
 type SyncDriver interface {
 	Sync(remote Remote) error
+	// Revision identifies the remote's current content without downloading
+	// it: equal revisions mean a pull would bring nothing new.
+	Revision(remote Remote) (string, error)
 }
 
 // PushDriver pushes prepared content to a remote target, building a new,

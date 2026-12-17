@@ -41,6 +41,12 @@ func Pull(appCtx *app.AppContext, pkgId string) error {
 		}
 
 		remote := RemoteFor(r)
+		// Read before the sync, so content that lands during it counts
+		// as a change next time instead of being taken as pulled.
+		revision, err := driver.Revision(remote)
+		if err != nil {
+			return fmt.Errorf("remote[%d] revision failed: %w", i, err)
+		}
 		if err := driver.Sync(remote); err != nil {
 			return fmt.Errorf("remote[%d] fetch failed: %w", i, err)
 		}
@@ -50,6 +56,9 @@ func Pull(appCtx *app.AppContext, pkgId string) error {
 			}
 		}
 		if err := drivers.RecordManifest(remote); err != nil {
+			return fmt.Errorf("remote[%d]: %w", i, err)
+		}
+		if err := drivers.RecordRevision(remote, revision); err != nil {
 			return fmt.Errorf("remote[%d]: %w", i, err)
 		}
 	}

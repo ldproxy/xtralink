@@ -138,6 +138,19 @@ func (d *s3Driver) Sync(remote Remote) error {
 	return nil
 }
 
+// Revision is a hash of the object listing Sync compares its cache with.
+func (d *s3Driver) Revision(remote Remote) (string, error) {
+	client, bucket, key, err := d.resolveClient(remote)
+	if err != nil {
+		return "", err
+	}
+	objects, _, err := d.resolveObjects(client, bucket, key)
+	if err != nil {
+		return "", err
+	}
+	return hashString(objectsSignature(objects)), nil
+}
+
 // SyncBack carries the changes of a local mirror with a manifest back to
 // its bucket/prefix (s. syncBackChanges). Without a manifest it mirrors
 // remote.ResolvedLocalPath back: every local file is (re-)uploaded, and any

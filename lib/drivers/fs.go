@@ -2,6 +2,7 @@ package drivers
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -28,6 +29,20 @@ func (d *fsDriver) Sync(remote Remote) error {
 	}
 	d.logger.Info().Str("source", remote.URL).Str("target", remote.ResolvedLocalPath).Msg("synced fs directory")
 	return nil
+}
+
+// Revision is a hash of the source directory's files with their size and
+// modification time.
+func (d *fsDriver) Revision(remote Remote) (string, error) {
+	files, err := ScanManifest(remote.URL)
+	if err != nil {
+		return "", fmt.Errorf("could not read fs source %s: %w", remote.URL, err)
+	}
+	listing, err := json.Marshal(files)
+	if err != nil {
+		return "", err
+	}
+	return hashString(string(listing)), nil
 }
 
 func (d *fsDriver) SyncBack(remote Remote) error {

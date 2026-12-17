@@ -40,6 +40,8 @@ The full schema is in [Configuration](configuration.md).
   time) in `<targetDir>/.xtralink/manifests/<id>.json`. `pkg push` uses this record to find what
   changed. For a `GIT` package, the commit that was pulled is recorded next to it in `<id>.commit`;
   `gitTag` tags that commit (s. [Publishing](publish.md#git-tags)).
+- A pull also records the remote's revision in `<id>.revision`. `pkg status` compares it with the
+  remote's current one to tell whether a pull would bring something new.
 - `.git` and `.xtralink` are never published.
 
 ## GIT

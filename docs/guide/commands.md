@@ -24,6 +24,7 @@ Global flags go before or after the command: `xtralink -c ci.yml validate` and
 - Every command except `validate` loads the configuration first and stops if it does not load.
 - Exit code `0`: success.
 - Exit code `1`: the command failed. The error is printed to stderr as `xtralink: error: ...`.
+- Exit code `2`: only `pkg status`, a pull would bring new content.
 - Exit code `80`: the command line is wrong (unknown command or flag, missing argument).
 
 ## Packages
@@ -58,6 +59,36 @@ xtralink --config config/exampleConfig.yaml pkg pull
 
 - Fails if no packages are configured, or if `<id>` is not one of them.
 - Prints nothing to stdout.
+
+### pkg status
+
+```
+xtralink pkg status [<id>] [--json]
+```
+
+Tells for every package, or only `<id>`, whether a pull would bring new content, without pulling.
+It reads the remote's current revision and compares it with the one the last pull recorded:
+
+- `GIT`: the hash the branch or tag points to.
+- `OCI`: the digest of the first layer (`xtrapkg`) or of the platform manifest (`artifact`, `image`).
+- `S3`: a hash of the object listing (key, ETag, size, modification time).
+- `FS`: a hash of the source directory's files with size and modification time.
+
+```bash
+xtralink pkg status bplan || xtralink pkg pull bplan
+```
+
+- Prints one line per package: `<id>\t<type>\t<status>\t<pulled>\t<remote>`. With `--json`, an
+  array of `{id, type, status, pulled, remote, error}`, empty fields left out.
+- Status is `up-to-date`, `changed`, `never-pulled` (no revision recorded, as for packages last
+  pulled by an older xtralink) or `error` (the remote could not be read; the others are still
+  checked).
+- Exit code `0` if all are `up-to-date`, `2` if any is `changed` or `never-pulled`, `1` if any is
+  `error`, or if no packages are configured or `<id>` is not one of them. Exit code `2` prints no
+  error.
+- A package with `path` or a filter reports a change anywhere in its repository, image or prefix.
+  Local changes to the mirror are not reported.
+- Writes nothing.
 
 ### pkg push
 

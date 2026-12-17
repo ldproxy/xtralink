@@ -96,6 +96,39 @@ func (d *ociDriver) Sync(remote Remote) error {
 	return nil
 }
 
+// Revision is the digest Sync compares its cache with: the first layer's
+// for xtrapkg, the platform manifest's for artifact and image.
+func (d *ociDriver) Revision(remote Remote) (string, error) {
+	repoRef, reference, err := parseOCIRepositoryAndReference(remote.URL, remote.Tag)
+	if err != nil {
+		return "", err
+	}
+	repo, err := remoteRepository(repoRef, strings.TrimSpace(remote.User), strings.TrimSpace(remote.Password))
+	if err != nil {
+		return "", err
+	}
+	choose := anyManifestForThisArch
+	if remote.Format == OCIFormatImage {
+		choose = linuxManifestForThisArch
+	}
+	manifest, manifestRaw, err := fetchManifest(context.Background(), repo, reference, choose)
+	if err != nil {
+		return "", fmt.Errorf("could not fetch oci manifest %s:%s: %w", repoRef, reference, err)
+	}
+
+	switch remote.Format {
+	case "", OCIFormatXtrapkg:
+		if len(manifest.Layers) == 0 {
+			return "", fmt.Errorf("oci manifest has no layers")
+		}
+		return manifest.Layers[0].Digest.String(), nil
+	case OCIFormatArtifact, OCIFormatImage:
+		return digest.FromBytes(manifestRaw).String(), nil
+	default:
+		return "", fmt.Errorf("unknown oci format %q (allowed: %s)", remote.Format, strings.Join(OCIFormats, ", "))
+	}
+}
+
 // syncXtrapkg pulls the xtrapkg image at reference into the cache and
 // returns the directory holding its content.
 func (d *ociDriver) syncXtrapkg(ctx context.Context, repo oras.ReadOnlyTarget, repoRef, reference string) (string, error) {

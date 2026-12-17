@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+
 	"github.com/alecthomas/kong"
 	"github.com/joho/godotenv"
 
@@ -31,9 +34,9 @@ func version() string {
 
 func main() {
 	version := version()
-	cli := cli.CLI{}
+	commands := cli.CLI{}
 
-	ctx := kong.Parse(&cli,
+	ctx := kong.Parse(&commands,
 		kong.Name(Name),
 		kong.Description(Description),
 		kong.UsageOnError(),
@@ -46,12 +49,16 @@ func main() {
 			"version": version,
 		})
 
-	ctx.Bind(&cli.Globals)
+	ctx.Bind(&commands.Globals)
 
-	initialize(ctx, cli.Config, cli.Verbose, version)
+	initialize(ctx, commands.Config, commands.Verbose, version)
 
 	err := ctx.Run()
 
+	var status cli.ExitStatus
+	if errors.As(err, &status) {
+		os.Exit(int(status))
+	}
 	ctx.FatalIfErrorf(err)
 }
 
