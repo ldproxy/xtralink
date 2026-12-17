@@ -134,10 +134,10 @@ xtralink pkg inspect bplan
 
 ## Publishing
 
-### publish
+### pub push
 
 ```
-xtralink publish [<id>] [flags]
+xtralink pub push [<id>] [flags]
 ```
 
 Publishes parts of packages as OCI images. Without `<id>`, every configured publication is
@@ -158,7 +158,7 @@ Stdout: one line `<publication id> <tag>` per publication pushed. With `--dry-ru
 `<publication id> push <tag>` or `<publication id> skip` per publication.
 
 ```bash
-xtralink publish bplan --tag 1.4.0
+xtralink pub push bplan --tag 1.4.0
 ```
 
 ## Workflows

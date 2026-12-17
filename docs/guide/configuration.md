@@ -48,7 +48,7 @@ packages: # sources only
 publications:
   - id: "..." # unique, also among package ids
     to: "..." # OCI repository, e.g. oci://ghcr.io/my-org/bplan
-    tag: "..." # optional; without it, publish needs --tag
+    tag: "..." # optional; without it, pub push needs --tag
     autoTag: true # optional, calendar versions; not with tag, skipUnchanged, since
     alsoTag: ["..."] # optional, more tags for the same image
     skipUnchanged: true # optional, like --skip-unchanged

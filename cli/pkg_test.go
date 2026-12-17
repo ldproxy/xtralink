@@ -89,31 +89,31 @@ func TestPkgPushCmd_TakesOnlyAPackageId(t *testing.T) {
 	}
 }
 
-func TestPublishCmd_Arguments(t *testing.T) {
+func TestPubPushCmd_Arguments(t *testing.T) {
 	var cli CLI
 	parser, err := kong.New(&cli)
 	if err != nil {
 		t.Fatalf("kong.New: %v", err)
 	}
-	if _, err := parser.Parse([]string{"publish", "bplan", "--tag", "1.4.0", "--no-sync"}); err != nil {
+	if _, err := parser.Parse([]string{"pub", "push", "bplan", "--tag", "1.4.0", "--no-sync"}); err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if cli.Publish.Id != "bplan" || cli.Publish.Tag != "1.4.0" || !cli.Publish.NoSync {
-		t.Errorf("parsed %+v", cli.Publish)
+	if cli.Pub.Push.Id != "bplan" || cli.Pub.Push.Tag != "1.4.0" || !cli.Pub.Push.NoSync {
+		t.Errorf("parsed %+v", cli.Pub.Push)
 	}
-	if _, err := parser.Parse([]string{"publish"}); err != nil {
-		t.Errorf("publish without an id should parse: %v", err)
+	if _, err := parser.Parse([]string{"pub", "push"}); err != nil {
+		t.Errorf("pub push without an id should parse: %v", err)
 	}
-	if cli.Publish.AlsoTag != nil {
-		t.Errorf("without --also-tag the configured list must stay in force, got %q", cli.Publish.AlsoTag)
+	if cli.Pub.Push.AlsoTag != nil {
+		t.Errorf("without --also-tag the configured list must stay in force, got %q", cli.Pub.Push.AlsoTag)
 	}
 
-	release := []string{"publish", "--tag", "v1.3.0", "--also-tag", "latest", "--also-tag", "stable", "--skip-unchanged", "--since", "latest"}
+	release := []string{"pub", "push", "--tag", "v1.3.0", "--also-tag", "latest", "--also-tag", "stable", "--skip-unchanged", "--since", "latest"}
 	if _, err := parser.Parse(release); err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if strings.Join(cli.Publish.AlsoTag, ",") != "latest,stable" || !cli.Publish.SkipUnchanged || cli.Publish.Since != "latest" {
-		t.Errorf("parsed %+v", cli.Publish)
+	if strings.Join(cli.Pub.Push.AlsoTag, ",") != "latest,stable" || !cli.Pub.Push.SkipUnchanged || cli.Pub.Push.Since != "latest" {
+		t.Errorf("parsed %+v", cli.Pub.Push)
 	}
 }
 

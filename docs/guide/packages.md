@@ -91,7 +91,7 @@ packages:
 
 `format` says what kind of image the package is:
 
-- `xtrapkg` (default): an image published by `xtralink publish`, or an older one with a zip layer.
+- `xtrapkg` (default): an image published by `xtralink pub push`, or an older one with a zip layer.
 - `artifact`: any artifact, pulled like `oras pull` followed by `tar -xzf *.tar.gz`. A layer
   titled `*.tar.gz`, `*.tgz` or `*.tar` is unpacked into the content root, a directory pushed by
   `oras push` is unpacked as that directory, and any other layer is written as a file named by its

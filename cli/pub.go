@@ -7,7 +7,11 @@ import (
 	"github.com/ldproxy/xtralink/app/pkg"
 )
 
-type PublishCmd struct {
+type Pub struct {
+	Push PubPushCmd `cmd:"" help:"Build publications from packages and push them as OCI images"`
+}
+
+type PubPushCmd struct {
 	Id            string   `arg:"" help:"Publication id (default: all publications)" optional:""`
 	Tag           string   `help:"Image tag, instead of the configured one (not with autoTag)"`
 	AlsoTag       []string `help:"Another tag for the image, instead of the configured alsoTag list; autoTag keeps latest (repeatable)"`
@@ -17,7 +21,7 @@ type PublishCmd struct {
 	DryRun        bool     `help:"Check everything but push nothing; print whether each publication would be pushed or skipped"`
 }
 
-func (c *PublishCmd) Run(appCtx *app.AppContext) error {
+func (c *PubPushCmd) Run(appCtx *app.AppContext) error {
 	err := pkg.Publish(appCtx, pkg.PublishOptions{
 		Id:            c.Id,
 		Tag:           c.Tag,
@@ -29,7 +33,7 @@ func (c *PublishCmd) Run(appCtx *app.AppContext) error {
 		Stdout:        os.Stdout,
 	})
 	if err != nil {
-		appCtx.Logger.Error().Err(err).Str("id", c.Id).Str("tag", c.Tag).Msg("publish failed")
+		appCtx.Logger.Error().Err(err).Str("id", c.Id).Str("tag", c.Tag).Msg("pub push failed")
 		return err
 	}
 	return nil

@@ -1,6 +1,6 @@
 # Publishing
 
-`publish` builds an OCI image from the local mirrors of packages and pushes it to the publication's
+`pub push` builds an OCI image from the local mirrors of packages and pushes it to the publication's
 `to` repository. Different publications can publish different parts of the same package.
 
 ## Publications
@@ -9,7 +9,7 @@
 - `to`: the OCI repository, e.g. `oci://ghcr.io/my-org/bplan`. Required.
 - `from`, `include`, `exclude`: one package and the files of its mirror to publish
   (s. [Filters](filters.md)). Or `sources`, s. [Merging several packages](#merging-several-packages).
-- `tag`: the main tag. Without it, `publish` needs `--tag`.
+- `tag`: the main tag. Without it, `pub push` needs `--tag`.
 - `alsoTag`: more tags for the same image.
 - `skipUnchanged`, `since`: s. [Skip unchanged](#skip-unchanged).
 - `autoTag`: s. [autoTag](#autotag-calendar-versions).
@@ -36,10 +36,10 @@ publications:
 ```
 
 ```bash
-xtralink publish            # all publications
-xtralink publish bplan      # one publication
-xtralink publish bplan --tag 1.4.1
-xtralink publish --no-sync  # use the existing mirrors, do not pull
+xtralink pub push            # all publications
+xtralink pub push bplan      # one publication
+xtralink pub push bplan --tag 1.4.1
+xtralink pub push --no-sync  # use the existing mirrors, do not pull
 ```
 
 ## Flags
@@ -63,7 +63,7 @@ xtralink publish --no-sync  # use the existing mirrors, do not pull
   publications and sources share it.
 - The options are checked before anything is pulled or pushed: a publication without a tag, an
   invalid `--tag` or `--also-tag`, or `--since` without skipping unchanged content fails at once.
-- For every publication it pushes, `publish` prints `<publication id> <version>` on stdout, the
+- For every publication it pushes, `pub push` prints `<publication id> <version>` on stdout, the
   version being the main tag. Logs go to stderr, so stdout carries only these lines.
 - Every published index records its main tag as `org.opencontainers.image.version`. The same
   content published under two versions is therefore two indexes with two digests: `latest` gets a
@@ -116,14 +116,14 @@ targets), not their timestamps or the umask they were checked out with - so the 
 checked out again has the same digest.
 
 `--skip-unchanged` compares it with the image under `--since` (default: the tag being published).
-If they are equal, nothing is pushed - no tag, no extra tags, no git tag - and `publish` logs that the
-publication is unchanged and which tag it was compared with. A missing tag, or an image without the
-annotation, counts as changed. The comparison costs no upload.
+If they are equal, nothing is pushed - no tag, no extra tags, no git tag - and `pub push` logs that
+the publication is unchanged and which tag it was compared with. A missing tag, or an image without
+the annotation, counts as changed. The comparison costs no upload.
 
 A release that is only published when something changed:
 
 ```bash
-xtralink publish xs-nav-wfs --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
+xtralink pub push xs-nav-wfs --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
 ```
 
 The same, with everything but the version configured. Leaving out `tag` makes `--tag` required, so
@@ -139,7 +139,7 @@ publications:
 ```
 
 ```bash
-xtralink publish xs-nav-wfs --tag v1.3.0
+xtralink pub push xs-nav-wfs --tag v1.3.0
 ```
 
 `--skip-unchanged` adds to a configured `skipUnchanged` but can't turn it off; `--since` replaces
@@ -162,7 +162,7 @@ publications:
 ```
 
 ```bash
-xtralink publish ldp-dhk-oci   # prints e.g. "ldp-dhk-oci 2026.12.101" when it released
+xtralink pub push ldp-dhk-oci   # prints e.g. "ldp-dhk-oci 2026.12.101" when it released
 ```
 
 - The version is `<year>.<month>.<counter>`, valid semver: `2026.12.100`, `2026.9.101` (the month
@@ -178,7 +178,7 @@ xtralink publish ldp-dhk-oci   # prints e.g. "ldp-dhk-oci 2026.12.101" when it r
 - Unchanged content (compared with `latest`) pushes nothing and prints nothing; the log says
   unchanged and names the version on `latest`.
 - Two runs at the same time are caught on a best-effort basis, not prevented: there is no lock.
-  If the computed tag already exists just before the push, `publish` fails without pushing. After
+  If the computed tag already exists just before the push, `pub push` fails without pushing. After
   the push, it checks that the version and `latest` still point at the image just pushed, and fails
   loudly (before any git tag) if another run took either in between.
 - `--tag`, `--since` and `--skip-unchanged` are errors with an `autoTag` publication named by id.
@@ -195,6 +195,6 @@ and the tag is pushed to that package's remote with the package's credentials.
 - Only for publications with at least one `GIT` source, and never for the tag `latest`.
 - Only the main tag is used, never the `alsoTag` ones.
 - `GIT` packages from the same repository get one tag. They must have been pulled at the same
-  commit; otherwise `publish` fails, naming both, before anything is pushed.
+  commit; otherwise `pub push` fails, naming both, before anything is pushed.
 - A tag of that name already on the same commit counts as success; on another commit it is an
   error, reported before the image is pushed. Tags are never force-pushed.

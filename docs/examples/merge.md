@@ -136,12 +136,12 @@ which the source takes. Should such files exist and need to stay out, add
 ## Running it
 
 ```bash
-xtralink publish                 # both images, every package pulled once
-xtralink publish xs-nav-wfs      # one of them
+xtralink pub push                 # both images, every package pulled once
+xtralink pub push xs-nav-wfs      # one of them
 ```
 
 A release that is only pushed when the merged content changed since the last one:
 
 ```bash
-xtralink publish --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
+xtralink pub push --tag v1.3.0 --also-tag latest --skip-unchanged --since latest
 ```
